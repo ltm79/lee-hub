@@ -158,11 +158,14 @@ export const loadTimeclock = createServerFn({ method: "GET" })
         : staff.some((person) => person.user_id === context.userId)
           ? context.userId
           : staff[0]?.user_id ?? "";
-    const start = dayOf(data?.from) || today;
-    const end = dayOf(data?.to) || today;
-    const from = addDays(start, -todayWeekday(start));
-    let to = addDays(end, -todayWeekday(end) + 4);
-    if (to < from) to = addDays(from, 4);
+    let from = dayOf(data?.from) || addDays(today, -todayWeekday(today));
+    let to = dayOf(data?.to) || today;
+    if (to < from) {
+      const swap = from;
+      from = to;
+      to = swap;
+    }
+    if (to > addDays(from, 120)) to = addDays(from, 120);
     const report = member.canReport && reportUser
       ? await punchesFor(member.db, reportUser, from, addDays(to < from ? from : to, 1))
       : [];
