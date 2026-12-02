@@ -382,12 +382,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             <TimeChart title="Asking and direct rent" rows={visibleCharts} unit="money" lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} />
           ) : null}
           {tab === "Leasing" ? (
-            <>
-              <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
-              <div className="lg:col-span-2">
-                <AbsorptionTrends rows={rows ?? []} span={chartSpan} />
-              </div>
-            </>
+            <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
           ) : null}
           {tab === "Construction" ? (
             <TimeChart title="Under construction and completions" rows={visibleCharts} unit="sf" bars={[{ key: "completions", name: "Completions", color: SAND }]} lines={[{ key: "construction", name: "Under construction", color: CRIMSON }]} />
@@ -433,7 +428,7 @@ function SubmarketBoard({ rows, span, onOpen }: { rows: MarketPoint[]; span: "10
   }
   return (
     <div className="mt-4 grid gap-4">
-      <AbsorptionTrends rows={rows} span={span} />
+      <VacancyTrends rows={rows} span={span} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-ink">Submarket segmentation</h2>
@@ -646,7 +641,7 @@ function quarterStory(current: MarketPoint, priorQ: MarketPoint | null, priorY: 
   return lines;
 }
 
-function submarketSeries(rows: MarketPoint[], span: "10" | "all", field: "absorptionSf" | "vacancyRate") {
+function submarketSeries(rows: MarketPoint[], span: "10" | "all", field: "vacancyRate") {
   const totals = rows.filter((row) => (SUBMARKETS as readonly string[]).includes(row.market) && !row.submarket && !row.city);
   const keys = [...new Set(totals.map((row) => row.year * 10 + row.quarter))].sort((a, b) => a - b);
   const windowed = span === "10" && keys.length > 40 ? keys.slice(-40) : keys;
@@ -662,15 +657,15 @@ function submarketSeries(rows: MarketPoint[], span: "10" | "all", field: "absorp
   });
 }
 
-function AbsorptionTrends({ rows, span }: { rows: MarketPoint[]; span: "10" | "all" }) {
-  const data = submarketSeries(rows, span, "absorptionSf");
+function VacancyTrends({ rows, span }: { rows: MarketPoint[]; span: "10" | "all" }) {
+  const data = submarketSeries(rows, span, "vacancyRate");
   const lines = SUBMARKETS.filter((name) => data.some((row) => typeof row[name] === "number")).map((name) => ({
     key: name,
     name,
     color: ABSORPTION_COLORS[name] ?? TEAL,
   }));
   if (!lines.length) return null;
-  return <TimeChart title="Net absorption by submarket" rows={data} unit="sf" lines={lines} />;
+  return <TimeChart title="Vacancy rate by submarket" rows={data} unit="percent" lines={lines} />;
 }
 
 function pointLabel(value: number | null) {
@@ -680,12 +675,6 @@ function pointLabel(value: number | null) {
 }
 
 function VacancyAnalysis({ rows, span, year, quarter }: { rows: MarketPoint[]; span: "10" | "all"; year: number; quarter: number }) {
-  const data = submarketSeries(rows, span, "vacancyRate");
-  const lines = SUBMARKETS.filter((name) => data.some((row) => typeof row[name] === "number")).map((name) => ({
-    key: name,
-    name,
-    color: ABSORPTION_COLORS[name] ?? CRIMSON,
-  }));
   const totals = rows.filter((row) => (SUBMARKETS as readonly string[]).includes(row.market) && !row.submarket && !row.city);
   const ranked = SUBMARKETS.flatMap((name) => {
     const current = totals.find((row) => row.market === name && row.year === year && row.quarter === quarter);
@@ -705,13 +694,12 @@ function VacancyAnalysis({ rows, span, year, quarter }: { rows: MarketPoint[]; s
       versusAverage: average == null ? null : current.vacancyRate - average,
     }];
   }).sort((a, b) => a.vacancy - b.vacancy);
-  if (!lines.length && !ranked.length) return null;
+  if (!ranked.length) return null;
   const tightest = ranked[0];
   const loosest = ranked[ranked.length - 1];
   const averageNote = span === "10" ? "10-year average" : "history average";
   return (
     <div className="grid gap-4">
-      {lines.length ? <TimeChart title="Vacancy rate by submarket" rows={data} unit="percent" lines={lines} /> : null}
       {ranked.length ? (
         <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Vacancy in {periodLabel(year, quarter)}</h2>
