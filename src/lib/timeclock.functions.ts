@@ -99,7 +99,7 @@ async function memberOf(userId: string) {
     db,
     role,
     name: row.name,
-    canPunch: staff || role === "admin",
+    canPunch: staff && !flag(row.operations),
     canReport: role === "admin" || (staff && flag(row.operations)),
     canOpen: staff || role === "admin",
   };

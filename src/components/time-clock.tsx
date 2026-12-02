@@ -534,12 +534,14 @@ export function TimeClock() {
     <div className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-ink">Time clock</h1>
-          <p className="mt-1 text-sm text-muted">{data.name} · Punch any time. Weekdays are scheduled 8:00 AM to 5:00 PM.</p>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">{data.canPunch ? "Time clock" : "Time reports"}</h1>
+          <p className="mt-1 text-sm text-muted">{data.canPunch ? `${data.name} · Punch any time. Weekdays are scheduled 8:00 AM to 5:00 PM.` : "Review staff punches, correct a time, and export a PDF."}</p>
         </div>
-        <p className="text-3xl font-semibold tabular-nums tracking-tight text-ink">
-          {new Date(now).toLocaleTimeString("en-US", { timeZone: ZONE, hour: "numeric", minute: "2-digit" })}
-        </p>
+        {data.canPunch ? (
+          <p className="text-3xl font-semibold tabular-nums tracking-tight text-ink">
+            {new Date(now).toLocaleTimeString("en-US", { timeZone: ZONE, hour: "numeric", minute: "2-digit" })}
+          </p>
+        ) : null}
       </div>
 
       {error ? <p className="text-sm text-deep">{error}</p> : null}
