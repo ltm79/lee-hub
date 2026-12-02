@@ -269,16 +269,24 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
       ) : (
         <>
           <div className="mt-5 grid overflow-hidden rounded-xl border border-line bg-surface shadow-card sm:grid-cols-2 xl:grid-cols-4">
-            <div className="border-b border-line sm:border-r xl:border-b-0">
-              <Kpi label="Overall vacancy" value={percent(chosenPeriod.vacancyRate)} field="vacancyRate" qoq={qoqOf("vacancyRate")} yoy={yoyOf("vacancyRate")} />
-            </div>
-            <div className="border-b border-line xl:border-r xl:border-b-0">
-              <Kpi label="Asking lease rate NNN" value={rent(chosenPeriod.askingRent)} field="askingRent" qoq={qoqOf("askingRent")} yoy={yoyOf("askingRent")} />
-            </div>
-            <div className="border-b border-line sm:border-r sm:border-b-0 xl:border-r">
-              <Kpi label="Leasing activity" value={compactSf(chosenPeriod.leasingSf)} field="leasingSf" qoq={qoqOf("leasingSf")} yoy={yoyOf("leasingSf")} />
-            </div>
-            <Kpi label="Under construction" value={compactSf(chosenPeriod.underConstructionSf)} field="underConstructionSf" qoq={qoqOf("underConstructionSf")} yoy={yoyOf("underConstructionSf")} />
+            {(chosenPeriod.vacancyRate != null || chosenPeriod.askingRent != null || chosenPeriod.leasingSf != null || chosenPeriod.underConstructionSf != null
+              ? [
+                  ["Overall vacancy", percent(chosenPeriod.vacancyRate), "vacancyRate"] as const,
+                  ["Asking lease rate NNN", rent(chosenPeriod.askingRent), "askingRent"] as const,
+                  ["Leasing activity", compactSf(chosenPeriod.leasingSf), "leasingSf"] as const,
+                  ["Under construction", compactSf(chosenPeriod.underConstructionSf), "underConstructionSf"] as const,
+                ]
+              : [
+                  ["Sale price", price(chosenPeriod.salePricePsf), "salePricePsf"] as const,
+                  ["Sales activity", compactSf(chosenPeriod.salesSf), "salesSf"] as const,
+                  ["Cap rate", percent(chosenPeriod.capRate), "capRate"] as const,
+                  ["Sales volume", dollars(chosenPeriod.salesVolume), "salesVolume"] as const,
+                ].filter(([, value]) => value !== "—")
+            ).map(([label, value, field], index, list) => (
+              <div key={label} className={index === list.length - 1 ? "" : "border-b border-line sm:border-r xl:border-b-0"}>
+                <Kpi label={label} value={value} field={field} qoq={qoqOf(field)} yoy={yoyOf(field)} />
+              </div>
+            ))}
           </div>
           <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
             {[
@@ -287,10 +295,10 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
               ["Availability", chosenPeriod.availabilityRate == null ? "" : percent(chosenPeriod.availabilityRate)],
               ["Deliveries", chosenPeriod.completionsSf == null ? "" : compactSf(chosenPeriod.completionsSf)],
               ["Leasing deals", chosenPeriod.transactions == null ? "" : chosenPeriod.transactions.toLocaleString()],
-              ["Sale price", chosenPeriod.salePricePsf == null ? "" : price(chosenPeriod.salePricePsf)],
-              ["Cap rate", chosenPeriod.capRate == null ? "" : percent(chosenPeriod.capRate)],
-              ["Sales activity", chosenPeriod.salesSf == null ? "" : compactSf(chosenPeriod.salesSf)],
-              ["Sales", chosenPeriod.salesCount == null ? "" : chosenPeriod.salesCount.toLocaleString()],
+              ["Sale price", chosenPeriod.vacancyRate == null && chosenPeriod.askingRent == null ? "" : chosenPeriod.salePricePsf == null ? "" : price(chosenPeriod.salePricePsf)],
+              ["Cap rate", chosenPeriod.vacancyRate == null && chosenPeriod.askingRent == null ? "" : chosenPeriod.capRate == null ? "" : percent(chosenPeriod.capRate)],
+              ["Sales activity", chosenPeriod.vacancyRate == null && chosenPeriod.askingRent == null ? "" : chosenPeriod.salesSf == null ? "" : compactSf(chosenPeriod.salesSf)],
+              ["Sales volume", chosenPeriod.vacancyRate == null && chosenPeriod.askingRent == null ? "" : chosenPeriod.salesVolume == null ? "" : dollars(chosenPeriod.salesVolume)],
             ]
               .filter(([, value]) => value)
               .map(([label, value]) => (
