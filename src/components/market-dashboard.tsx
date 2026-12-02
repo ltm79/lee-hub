@@ -39,6 +39,14 @@ type Tab = (typeof TABS)[number];
 const CRIMSON = "#cd163f";
 const TEAL = "#1a6b74";
 const SAND = "#8a5a2b";
+const ABSORPTION_COLORS: Record<string, string> = {
+  "LA Central": CRIMSON,
+  "San Gabriel Valley": TEAL,
+  "Mid Counties": SAND,
+  "South Bay": "#3d4c6b",
+  "Inland Empire West": "#6b4c7a",
+  "Inland Empire East": "#b86e00",
+};
 
 function Select({
   label,
@@ -339,6 +347,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
       ) : tab === "Submarkets" ? (
         <SubmarketBoard
           rows={rows}
+          span={chartSpan}
           onOpen={(name, label) => {
             setMarket(name);
             setSubmarket("");
@@ -370,7 +379,12 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             <TimeChart title="Asking and direct rent" rows={visibleCharts} unit="money" lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} />
           ) : null}
           {tab === "Leasing" ? (
-            <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
+            <>
+              <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
+              <div className="lg:col-span-2">
+                <AbsorptionTrends rows={rows ?? []} span={chartSpan} />
+              </div>
+            </>
           ) : null}
           {tab === "Construction" ? (
             <TimeChart title="Under construction and completions" rows={visibleCharts} unit="sf" bars={[{ key: "completions", name: "Completions", color: SAND }]} lines={[{ key: "construction", name: "Under construction", color: CRIMSON }]} />
@@ -387,7 +401,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
   );
 }
 
-function SubmarketBoard({ rows, onOpen }: { rows: MarketPoint[]; onOpen: (name: string, label: string) => void }) {
+function SubmarketBoard({ rows, span, onOpen }: { rows: MarketPoint[]; span: "10" | "all"; onOpen: (name: string, label: string) => void }) {
   const periods = useMemo(() => {
     const seen = new Map<string, { year: number; quarter: number }>();
     for (const row of rows) {
@@ -416,6 +430,7 @@ function SubmarketBoard({ rows, onOpen }: { rows: MarketPoint[]; onOpen: (name: 
   }
   return (
     <div className="mt-4 grid gap-4">
+      <AbsorptionTrends rows={rows} span={span} />
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-ink">Submarket segmentation</h2>
@@ -626,6 +641,33 @@ function quarterStory(current: MarketPoint, priorQ: MarketPoint | null, priorY: 
     lines.push(`${sentence.charAt(0).toUpperCase()}${sentence.slice(1)}.`);
   }
   return lines;
+}
+
+function absorptionSeries(rows: MarketPoint[], span: "10" | "all") {
+  const totals = rows.filter((row) => (SUBMARKETS as readonly string[]).includes(row.market) && !row.submarket && !row.city);
+  const keys = [...new Set(totals.map((row) => row.year * 10 + row.quarter))].sort((a, b) => a - b);
+  const windowed = span === "10" && keys.length > 40 ? keys.slice(-40) : keys;
+  return windowed.map((key) => {
+    const year = Math.floor(key / 10);
+    const quarter = key % 10;
+    const point: Record<string, string | number | null> = { label: periodLabel(year, quarter) };
+    for (const name of SUBMARKETS) {
+      const match = totals.find((row) => row.market === name && row.year === year && row.quarter === quarter);
+      point[name] = match?.absorptionSf ?? null;
+    }
+    return point;
+  });
+}
+
+function AbsorptionTrends({ rows, span }: { rows: MarketPoint[]; span: "10" | "all" }) {
+  const data = absorptionSeries(rows, span);
+  const lines = SUBMARKETS.filter((name) => data.some((row) => typeof row[name] === "number")).map((name) => ({
+    key: name,
+    name,
+    color: ABSORPTION_COLORS[name] ?? TEAL,
+  }));
+  if (!lines.length) return null;
+  return <TimeChart title="Net absorption by submarket" rows={data} unit="sf" lines={lines} />;
 }
 
 function Places({ places }: { places: MarketPoint[] }) {
