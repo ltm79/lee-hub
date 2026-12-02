@@ -26,6 +26,7 @@ function emptyPoint(market = ""): MarketInput {
     capRate: null,
     salesVolume: null,
     salesSf: null,
+    salesCount: null,
     transactions: null,
     buildings: null,
     vacantSf: null,
@@ -223,7 +224,7 @@ export function MarketData({ rows, onChanged }: { rows: MarketPoint[]; onChanged
                 {ready.slice(0, 8).map((row) => (
                   <li key={`${row.market}-${row.city}-${row.year}-${row.quarter}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper px-3 py-2 text-sm">
                     <span className="font-semibold text-ink">Q{row.quarter} {row.year} · {row.city || row.market}</span>
-                    <span className="tabular-nums text-muted">{row.vacancyRate == null ? "—" : `${row.vacancyRate}%`} vacancy · {row.askingRent == null ? "—" : `$${row.askingRent}`}</span>
+                    <span className="tabular-nums text-muted">{row.salePricePsf != null || row.salesCount != null ? `${row.salePricePsf == null ? "—" : `$${Math.round(row.salePricePsf)}/SF`}${row.salesCount == null ? "" : ` · ${row.salesCount} sales`}` : `${row.vacancyRate == null ? "—" : `${row.vacancyRate}%`} vacancy · ${row.askingRent == null ? "—" : `$${row.askingRent}`}`}</span>
                   </li>
                 ))}
                 {ready.length > 8 ? <li className="px-3 text-sm text-muted">and {ready.length - 8} more quarters</li> : null}
@@ -314,7 +315,7 @@ export function MarketData({ rows, onChanged }: { rows: MarketPoint[]; onChanged
               {ready.slice(0, 8).map((row) => (
                 <li key={`${row.market}-${row.city}-${row.year}-${row.quarter}`} className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-paper px-3 py-2 text-sm">
                   <span className="font-semibold text-ink">Q{row.quarter} {row.year}{row.city || row.market ? ` · ${row.city || row.market}` : ""}</span>
-                  <span className="tabular-nums text-muted">{row.vacancyRate == null ? "—" : `${row.vacancyRate}%`} vacancy · {row.askingRent == null ? "—" : `$${row.askingRent}`}</span>
+                  <span className="tabular-nums text-muted">{row.salePricePsf != null || row.salesCount != null ? `${row.salePricePsf == null ? "—" : `$${Math.round(row.salePricePsf)}/SF`}${row.salesCount == null ? "" : ` · ${row.salesCount} sales`}` : `${row.vacancyRate == null ? "—" : `${row.vacancyRate}%`} vacancy · ${row.askingRent == null ? "—" : `$${row.askingRent}`}`}</span>
                 </li>
               ))}
               {ready.length > 8 ? <li className="px-3 text-sm text-muted">and {ready.length - 8} more quarters</li> : null}

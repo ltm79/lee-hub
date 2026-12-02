@@ -197,6 +197,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
     price: point.salePricePsf,
     cap: point.capRate,
     sales: point.salesSf,
+    saleCount: point.salesCount,
   }));
   const chartWindow = 40;
   const visibleCharts = chartSpan === "10" && chartRows.length > chartWindow ? chartRows.slice(chartRows.length - chartWindow) : chartRows;
@@ -289,6 +290,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
               ["Sale price", chosenPeriod.salePricePsf == null ? "" : price(chosenPeriod.salePricePsf)],
               ["Cap rate", chosenPeriod.capRate == null ? "" : percent(chosenPeriod.capRate)],
               ["Sales activity", chosenPeriod.salesSf == null ? "" : compactSf(chosenPeriod.salesSf)],
+              ["Sales", chosenPeriod.salesCount == null ? "" : chosenPeriod.salesCount.toLocaleString()],
             ]
               .filter(([, value]) => value)
               .map(([label, value]) => (
@@ -385,7 +387,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
           {tab === "Sales" ? (
             <>
               <TimeChart title="Sale price and cap rate" rows={visibleCharts} unit="money" right="percent" lines={[{ key: "price", name: "Sale price / SF", color: TEAL }, { key: "cap", name: "Cap rate", color: SAND, axis: "right" }]} />
-              <TimeChart title="Sales activity" rows={visibleCharts} unit="sf" bars={[{ key: "sales", name: "Sales SF", color: CRIMSON }]} />
+              <TimeChart title="Sales activity" rows={visibleCharts} unit="sf" right="count" bars={[{ key: "sales", name: "Building SF", color: CRIMSON }]} lines={[{ key: "saleCount", name: "Sales", color: TEAL, axis: "right" }]} />
             </>
           ) : null}
         </div>
@@ -508,6 +510,7 @@ function Overview({
     ["Sale price / SF", "salePricePsf", price],
     ["Cap rate", "capRate", (value) => percent(value)],
     ["Sales volume", "salesVolume", dollars],
+    ["Sales", "salesCount", (value) => (value == null ? "—" : Math.round(value).toLocaleString())],
   ];
   return (
     <div className="mt-4 grid gap-4 lg:grid-cols-5">
@@ -746,15 +749,17 @@ function yearTick(value: string, total: number) {
 
 function tipValue(key: string, value: unknown) {
   if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (key === "saleCount") return Math.round(value).toLocaleString();
   if (key === "vacancy" || key === "availability" || key === "cap") return percent(value);
   if (key === "price") return price(value);
   if (key === "rent" || key === "direct") return rent(value);
   return compactSf(value);
 }
 
-function axisOf(unit: "percent" | "sf" | "money") {
+function axisOf(unit: "percent" | "sf" | "money" | "count") {
   if (unit === "percent") return (value: number) => `${value}%`;
   if (unit === "money") return (value: number) => `$${value}`;
+  if (unit === "count") return (value: number) => Math.round(value).toLocaleString();
   return axis;
 }
 
@@ -777,8 +782,8 @@ function TimeChart({
   rows: Record<string, string | number | null>[];
   bars?: { key: string; name: string; color: string; axis?: "left" | "right" }[];
   lines?: { key: string; name: string; color: string; axis?: "left" | "right" }[];
-  unit?: "percent" | "sf" | "money";
-  right?: "percent" | "sf" | "money";
+  unit?: "percent" | "sf" | "money" | "count";
+  right?: "percent" | "sf" | "money" | "count";
 }) {
   const legend = [...bars, ...lines].map((item) => ({ name: item.name, color: item.color }));
   return (

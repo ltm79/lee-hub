@@ -1,4 +1,4 @@
-import { hasFigures, metricsByQuarter, metricsFromGrid, metricsFromText, parseMarketSheet, parsePeriodHistory, parseWideQuarters } from "@/lib/market.excel";
+import { hasFigures, metricsByQuarter, metricsFromGrid, metricsFromText, parseMarketSheet, parsePeriodHistory, parseSaleHistory, parseWideQuarters } from "@/lib/market.excel";
 import type { MarketInput } from "@/lib/market.types";
 
 export type UploadRead = {
@@ -36,6 +36,14 @@ export async function readMarketUpload(file: File): Promise<UploadRead> {
       rows: [{ ...parsed, source: "pdf" }],
       dated,
       note: dated ? `The file is ${labelOf(parsed)}.` : "No quarter was labeled in the file. Choose the year and quarter.",
+    };
+  }
+  const sales = parseSaleHistory(buffer);
+  if (sales.length) {
+    return {
+      rows: sales.map((row) => ({ ...row, source: "excel" })),
+      dated: true,
+      note: `Sale comps, ${summary(sales)}. Choose the submarket. Leasing figures already saved are kept.`,
     };
   }
   const sheet = parseMarketSheet(buffer).rows.filter(hasFigures);

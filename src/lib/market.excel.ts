@@ -1,5 +1,5 @@
 import * as XLSX from "xlsx";
-import { MARKET_FIELDS, type MarketInput } from "@/lib/market.types";
+import { MARKET_FIELDS, type MarketField, type MarketInput } from "@/lib/market.types";
 
 const HEADERS: Record<string, keyof MarketInput | "period"> = {
   market: "market",
@@ -92,15 +92,16 @@ export function numberOf(value: unknown): number | null {
 function periodOf(value: unknown): { year: number; quarter: number } | null {
   const text = String(value ?? "")
     .trim()
-    .replace(/[’']/g, "");
-  const yearFirst = /^(\d{4})\s*[- ]?\s*q([1-4])$/i.exec(text);
-  if (yearFirst) return { year: Number(yearFirst[1]), quarter: Number(yearFirst[2]) };
+    .replace(/[’']/g, "")
+    .replace(/\s+/g, " ");
+  const yearFirst = /^(\d{4})\s*q([1-4])(?:\s+[a-z]+)?$/i.exec(text);
+  if (yearFirst?.[1] && yearFirst[2]) return { year: Number(yearFirst[1]), quarter: Number(yearFirst[2]) };
   const quarterFirst = /^q([1-4])\s*[- ]?\s*(\d{4})$/i.exec(text);
-  if (quarterFirst) return { year: Number(quarterFirst[2]), quarter: Number(quarterFirst[1]) };
+  if (quarterFirst?.[2] && quarterFirst[1]) return { year: Number(quarterFirst[2]), quarter: Number(quarterFirst[1]) };
   const compact = /^([1-4])q\s*[- ]?\s*(\d{4})$/i.exec(text);
-  if (compact) return { year: Number(compact[2]), quarter: Number(compact[1]) };
+  if (compact?.[2] && compact[1]) return { year: Number(compact[2]), quarter: Number(compact[1]) };
   const short = /^q([1-4])\s*[- ]?\s*(\d{2})$/i.exec(text);
-  if (short) return { year: shortYear(short[2]), quarter: Number(short[1]) };
+  if (short?.[2] && short[1]) return { year: shortYear(short[2]), quarter: Number(short[1]) };
   return null;
 }
 
@@ -114,13 +115,13 @@ function assignCell(draft: MarketInput, field: keyof MarketInput, value: unknown
     draft[field] = String(value ?? "").trim();
     return;
   }
-  if (field === "id" || field === "source") return;
+  if (field === "id" || field === "source" || field === "fields") return;
   const amount = numberOf(value);
   if (field === "year" || field === "quarter") {
     draft[field] = amount == null ? 0 : Math.round(amount);
     return;
   }
-  if (field === "transactions" || field === "buildings") {
+  if (field === "transactions" || field === "buildings" || field === "salesCount") {
     draft[field] = amount == null ? null : Math.round(amount);
     return;
   }
@@ -147,6 +148,7 @@ function blank(): MarketInput {
     capRate: null,
     salesVolume: null,
     salesSf: null,
+    salesCount: null,
     transactions: null,
     buildings: null,
     vacantSf: null,
@@ -234,6 +236,58 @@ export function parsePeriodHistory(buffer: ArrayBuffer): MarketInput[] {
     if (!period || !hasFigures(draft)) continue;
     draft.year = period.year;
     draft.quarter = period.quarter;
+    rows.push(draft);
+  }
+  return rows;
+}
+
+const SALE_HEADERS: Record<string, MarketField> = {
+  oftransactions: "salesCount",
+  numberoftransactions: "salesCount",
+  salesvolume: "salesVolume",
+  buildingsf: "salesSf",
+  averagepriceperbldgsf: "salePricePsf",
+  averageactualcaprate: "capRate",
+};
+
+export function parseSaleHistory(buffer: ArrayBuffer): MarketInput[] {
+  const book = XLSX.read(buffer, { type: "array" });
+  const name = book.SheetNames[0];
+  if (!name) return [];
+  const sheet = book.Sheets[name];
+  if (!sheet) return [];
+  const grid = XLSX.utils.sheet_to_json<(string | number | null)[]>(sheet, { header: 1, raw: true, defval: null });
+  const headerIndex = grid.findIndex((row) => row.some((cell) => headerKey(cell) === "salesvolume") && row.some((cell) => headerKey(cell) === "period"));
+  if (headerIndex < 0) return [];
+  const headers = (grid[headerIndex] ?? []).map((cell) => {
+    const key = headerKey(cell);
+    const field: MarketField | "period" | undefined = key === "period" ? "period" : SALE_HEADERS[key];
+    return { key, field };
+  });
+  const fields: MarketField[] = [];
+  for (const header of headers) {
+    if (header.field && header.field !== "period" && !fields.includes(header.field)) fields.push(header.field);
+  }
+  const rows: MarketInput[] = [];
+  for (let index = headerIndex + 1; index < grid.length && rows.length < 2000; index += 1) {
+    const line = grid[index] ?? [];
+    const periodColumn = headers.findIndex((header) => header.field === "period");
+    const rawPeriod = periodColumn >= 0 ? String(line[periodColumn] ?? "") : "";
+    const period = periodOf(rawPeriod);
+    if (!period) continue;
+    const draft = blank();
+    headers.forEach((header, column) => {
+      if (!header.field || header.field === "period") return;
+      const amount = numberOf(line[column]);
+      if (amount == null) return;
+      const value = header.key.includes("caprate") && Math.abs(amount) <= 1 ? Math.round(amount * 1000) / 10 : amount;
+      assignCell(draft, header.field, value);
+    });
+    if (!hasFigures(draft)) continue;
+    draft.year = period.year;
+    draft.quarter = period.quarter;
+    draft.fields = fields;
+    if (/qtd/i.test(rawPeriod)) draft.notes = "Quarter to date";
     rows.push(draft);
   }
   return rows;

@@ -18,6 +18,7 @@ export type MarketPoint = {
   capRate: number | null;
   salesVolume: number | null;
   salesSf: number | null;
+  salesCount: number | null;
   transactions: number | null;
   buildings: number | null;
   vacantSf: number | null;
@@ -27,7 +28,7 @@ export type MarketPoint = {
   source: string;
 };
 
-export type MarketInput = Omit<MarketPoint, "id" | "source"> & { id?: string; source?: string };
+export type MarketInput = Omit<MarketPoint, "id" | "source"> & { id?: string; source?: string; fields?: MarketField[] };
 
 export const MARKET_FIELDS = [
   ["inventorySf", "Inventory SF"],
@@ -43,6 +44,7 @@ export const MARKET_FIELDS = [
   ["capRate", "Cap rate %"],
   ["salesVolume", "Sales volume $"],
   ["salesSf", "Sales SF"],
+  ["salesCount", "Sales"],
   ["transactions", "Transactions"],
   ["buildings", "Buildings"],
   ["vacantSf", "Vacant SF"],

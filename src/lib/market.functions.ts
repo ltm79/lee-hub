@@ -55,6 +55,7 @@ const COLUMNS: Record<MarketField, string> = {
   capRate: "cap_rate",
   salesVolume: "sales_volume",
   salesSf: "sales_sf",
+  salesCount: "sales_count",
   transactions: "transactions",
   buildings: "buildings",
   vacantSf: "vacant_sf",
@@ -108,6 +109,7 @@ function cleanInput(data: MarketInput | undefined): { ok: true; value: MarketInp
     quarter,
     notes: clip(text(data?.notes), 500),
     source: clip(text(data?.source), 40) || "manual",
+    fields: Array.isArray(data?.fields) ? data.fields.filter((field): field is MarketField => MARKET_FIELDS.some(([key]) => key === field)) : undefined,
   } as MarketInput;
   for (const [field] of MARKET_FIELDS) {
     const amount = optionalNumber(data?.[field]);
@@ -151,13 +153,13 @@ export const saveMarketPoint = createServerFn({ method: "POST" })
         id, market, submarket, city, year, quarter,
         inventory_sf, vacancy_rate, availability_rate, asking_rent, direct_rent,
         leasing_sf, absorption_sf, under_construction_sf, completions_sf,
-        sale_price_psf, cap_rate, sales_volume, sales_sf, transactions, buildings,
+        sale_price_psf, cap_rate, sales_volume, sales_sf, sales_count, transactions, buildings,
         vacant_sf, sublet_sf, available_sf, notes, source, updated_at
       ) values (
         ${id}, ${point.market}, ${point.submarket}, ${point.city}, ${point.year}, ${point.quarter},
         ${point.inventorySf}, ${point.vacancyRate}, ${point.availabilityRate}, ${point.askingRent}, ${point.directRent},
         ${point.leasingSf}, ${point.absorptionSf}, ${point.underConstructionSf}, ${point.completionsSf},
-        ${point.salePricePsf}, ${point.capRate}, ${point.salesVolume}, ${point.salesSf}, ${point.transactions}, ${point.buildings},
+        ${point.salePricePsf}, ${point.capRate}, ${point.salesVolume}, ${point.salesSf}, ${point.salesCount}, ${point.transactions}, ${point.buildings},
         ${point.vacantSf}, ${point.subletSf}, ${point.availableSf}, ${point.notes}, ${point.source || "manual"}, now()
       )
       on conflict (id) do update set
@@ -179,6 +181,7 @@ export const saveMarketPoint = createServerFn({ method: "POST" })
         cap_rate = excluded.cap_rate,
         sales_volume = excluded.sales_volume,
         sales_sf = excluded.sales_sf,
+        sales_count = excluded.sales_count,
         transactions = excluded.transactions,
         buildings = excluded.buildings,
         vacant_sf = excluded.vacant_sf,
@@ -213,6 +216,23 @@ export const importMarketPoints = createServerFn({ method: "POST" })
         where market = ${point.market} and submarket = ${point.submarket} and city = ${point.city}
           and year = ${point.year} and quarter = ${point.quarter}
       `;
+      if (existing[0] && point.fields?.length) {
+        const touch = (field: MarketField) => point.fields?.includes(field) === true;
+        await gate.db`
+          update market_points set
+            sale_price_psf = case when ${touch("salePricePsf")} then coalesce(${point.salePricePsf}, sale_price_psf) else sale_price_psf end,
+            cap_rate = case when ${touch("capRate")} then coalesce(${point.capRate}, cap_rate) else cap_rate end,
+            sales_volume = case when ${touch("salesVolume")} then coalesce(${point.salesVolume}, sales_volume) else sales_volume end,
+            sales_sf = case when ${touch("salesSf")} then coalesce(${point.salesSf}, sales_sf) else sales_sf end,
+            sales_count = case when ${touch("salesCount")} then coalesce(${point.salesCount}, sales_count) else sales_count end,
+            notes = case when ${point.notes} <> '' then ${point.notes} else notes end,
+            source = ${source},
+            updated_at = now()
+          where id = ${existing[0].id}
+        `;
+        saved += 1;
+        continue;
+      }
       if (existing[0] && !replace) {
         skipped += 1;
         continue;
@@ -233,6 +253,7 @@ export const importMarketPoints = createServerFn({ method: "POST" })
             cap_rate = ${point.capRate},
             sales_volume = ${point.salesVolume},
             sales_sf = ${point.salesSf},
+            sales_count = ${point.salesCount},
             transactions = ${point.transactions},
             buildings = ${point.buildings},
             vacant_sf = ${point.vacantSf},
@@ -249,13 +270,13 @@ export const importMarketPoints = createServerFn({ method: "POST" })
             id, market, submarket, city, year, quarter,
             inventory_sf, vacancy_rate, availability_rate, asking_rent, direct_rent,
             leasing_sf, absorption_sf, under_construction_sf, completions_sf,
-            sale_price_psf, cap_rate, sales_volume, sales_sf, transactions, buildings,
+            sale_price_psf, cap_rate, sales_volume, sales_sf, sales_count, transactions, buildings,
             vacant_sf, sublet_sf, available_sf, notes, source, updated_at
           ) values (
             ${crypto.randomUUID()}, ${point.market}, ${point.submarket}, ${point.city}, ${point.year}, ${point.quarter},
             ${point.inventorySf}, ${point.vacancyRate}, ${point.availabilityRate}, ${point.askingRent}, ${point.directRent},
             ${point.leasingSf}, ${point.absorptionSf}, ${point.underConstructionSf}, ${point.completionsSf},
-            ${point.salePricePsf}, ${point.capRate}, ${point.salesVolume}, ${point.salesSf}, ${point.transactions}, ${point.buildings},
+            ${point.salePricePsf}, ${point.capRate}, ${point.salesVolume}, ${point.salesSf}, ${point.salesCount}, ${point.transactions}, ${point.buildings},
             ${point.vacantSf}, ${point.subletSf}, ${point.availableSf}, ${point.notes}, ${source}, now()
           )
         `;
