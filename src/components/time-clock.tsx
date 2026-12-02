@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 import { loadTimeclock, punchClock, adjustPunch, removePunch, addPunch, type TimePunch } from "@/lib/timeclock.functions";
 
 const ZONE = "America/Los_Angeles";
@@ -22,98 +22,6 @@ function pacificInput(value: string) {
   }).formatToParts(new Date(value));
   const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
   return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
-}
-
-function PunchEditor({ userId, punches, onChanged }: { userId: string; punches: TimePunch[]; onChanged: () => Promise<void> }) {
-  const [times, setTimes] = useState<Record<string, string>>({});
-  const [kind, setKind] = useState<TimePunch["kind"]>("start");
-  const [at, setAt] = useState("");
-  const [busyId, setBusyId] = useState("");
-  const [message, setMessage] = useState("");
-  const ordered = [...punches].sort((a, b) => a.at.localeCompare(b.at));
-
-  async function save(id: string, value: string) {
-    setBusyId(id);
-    setMessage("");
-    const result = await adjustPunch({ data: { id, at: value } }).catch(() => ({ ok: false as const, error: "The punch could not be changed." }));
-    setBusyId("");
-    if (!result.ok) {
-      setMessage(result.error);
-      return;
-    }
-    setMessage("Punch updated.");
-    await onChanged();
-  }
-
-  async function remove(id: string) {
-    setBusyId(id);
-    setMessage("");
-    const result = await removePunch({ data: { id } }).catch(() => ({ ok: false as const, error: "The punch could not be removed." }));
-    setBusyId("");
-    if (!result.ok) {
-      setMessage(result.error);
-      return;
-    }
-    setMessage("Punch removed.");
-    await onChanged();
-  }
-
-  async function add(event: FormEvent) {
-    event.preventDefault();
-    setBusyId("add");
-    setMessage("");
-    const result = await addPunch({ data: { userId, kind, at } }).catch(() => ({ ok: false as const, error: "The punch could not be added." }));
-    setBusyId("");
-    if (!result.ok) {
-      setMessage(result.error);
-      return;
-    }
-    setAt("");
-    setMessage("Punch added.");
-    await onChanged();
-  }
-
-  return (
-    <div className="mt-4 border-t border-line pt-4">
-      <h3 className="text-sm font-semibold text-ink">Adjust punches</h3>
-      <p className="mt-1 text-sm text-muted">Change a time, remove a mistake, or add a punch the employee missed. Times are Pacific.</p>
-      {message ? <p className="mt-2 text-sm font-medium text-ink">{message}</p> : null}
-      <ul className="mt-3 grid gap-2">
-        {ordered.length ? ordered.map((punch) => {
-          const value = times[punch.id] ?? pacificInput(punch.at);
-          return (
-            <li key={punch.id} className="flex flex-wrap items-center gap-2">
-              <span className="w-28 text-sm text-ink-soft">{LABELS[punch.kind]}</span>
-              <input
-                type="datetime-local"
-                value={value}
-                onChange={(event) => setTimes((current) => ({ ...current, [punch.id]: event.target.value }))}
-                className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink"
-              />
-              <button type="button" disabled={busyId === punch.id} onClick={() => void save(punch.id, value)} className="h-10 rounded-lg bg-ink px-3 text-sm font-semibold text-white disabled:opacity-60">Save</button>
-              <button type="button" disabled={busyId === punch.id} onClick={() => void remove(punch.id)} className="h-10 rounded-lg border border-line px-3 text-sm font-semibold text-deep disabled:opacity-60">Remove</button>
-            </li>
-          );
-        }) : <li className="text-sm text-muted">No punches in this report.</li>}
-      </ul>
-      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => void add(event)}>
-        <label className="grid gap-1 text-[11px] font-medium text-muted">
-          Missing punch
-          <select value={kind} onChange={(event) => setKind(event.target.value as TimePunch["kind"])} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink">
-            <option value="start">Start shift</option>
-            <option value="lunch_out">Lunch out</option>
-            <option value="lunch_in">Lunch in</option>
-            <option value="end">End shift</option>
-          </select>
-        </label>
-        <label className="grid gap-1 text-[11px] font-medium text-muted">
-          Time
-          <input type="datetime-local" value={at} onChange={(event) => setAt(event.target.value)} required className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink" />
-        </label>
-        <button type="submit" disabled={busyId === "add" || !userId} className="h-10 rounded-lg bg-deep px-3 text-sm font-semibold text-white disabled:opacity-60">Add punch</button>
-      </form>
-    </div>
-  );
 }
 
 function clockTime(value: string) {
@@ -190,6 +98,7 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
   const start = punches.find((punch) => punch.kind === "start");
   const end = [...punches].reverse().find((punch) => punch.kind === "end");
   const lunchOut = punches.filter((punch) => punch.kind === "lunch_out");
+  const lunchIn = punches.filter((punch) => punch.kind === "lunch_in");
   const last = punches[punches.length - 1];
   const open = last != null && last.kind !== "end" && last.kind !== undefined;
   const worked = started ? workedMs / 60000 : null;
@@ -206,6 +115,7 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
     start,
     end,
     lunchOut,
+    lunchIn,
     lunchMinutes: last?.kind === "lunch_out" ? (lunchMs + now - new Date(last.at).getTime()) / 60000 : lunchOut.length ? lunchMs / 60000 : null,
     worked,
     late,
@@ -273,8 +183,8 @@ async function exportTimePdf(name: string, from: string, to: string, punches: Ti
   ];
   page.drawText(facts.join("    "), { x: 48, y, size: 10, font: bold, color: ink });
   y -= 26;
-  const cols = [48, 150, 220, 290, 360, 440, 510];
-  const heads = ["Day", "In", "Lunch", "Out", "Late", "Overtime", "Worked"];
+  const cols = [48, 112, 168, 248, 328, 388, 448, 508];
+  const heads = ["Day", "In", "Lunch out", "Lunch in", "Out", "Late", "OT", "Worked"];
   const headerRow = () => {
     heads.forEach((label, index) => page.drawText(label.toUpperCase(), { x: cols[index], y, size: 8, font: bold, color: muted }));
     y -= 8;
@@ -292,13 +202,14 @@ async function exportTimePdf(name: string, from: string, to: string, punches: Ti
     const cells = [
       dayLabel(item.day),
       row.start ? clockTime(row.start.at) : row.absent ? "Absent" : "—",
-      minutesLabel(row.lunchMinutes),
+      row.lunchOut.map((punch) => clockTime(punch.at)).join(", ") || "—",
+      row.lunchIn.map((punch) => clockTime(punch.at)).join(", ") || "—",
       row.end ? clockTime(row.end.at) : "—",
       row.late ? minutesLabel(row.late) : "—",
       row.overtime ? minutesLabel(row.overtime) : "—",
       minutesLabel(row.worked),
     ];
-    cells.forEach((cell, index) => page.drawText(pdfText(cell).slice(0, 18), { x: cols[index], y, size: 10, font, color: ink }));
+    cells.forEach((cell, index) => page.drawText(pdfText(cell).slice(0, 24), { x: cols[index], y, size: 9, font, color: ink }));
     y -= 18;
   }
   if (y < 64) nextPage();
@@ -337,9 +248,22 @@ function tally(days: { day: string; punches: TimePunch[] }[], now: number, today
   );
 }
 
-function DayTable({ days, now, today }: { days: { day: string; punches: TimePunch[] }[]; now: number; today: string }) {
+function DayTable({
+  days,
+  now,
+  today,
+  userId = "",
+  onChanged,
+}: {
+  days: { day: string; punches: TimePunch[] }[];
+  now: number;
+  today: string;
+  userId?: string;
+  onChanged?: () => Promise<void>;
+}) {
   if (!days.length) return <p className="text-sm text-muted">No days in this range.</p>;
   const totals = tally(days, now, today);
+  const editable = Boolean(onChanged && userId);
   return (
     <div className="grid gap-3">
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
@@ -349,10 +273,10 @@ function DayTable({ days, now, today }: { days: { day: string; punches: TimePunc
         <ClockFact label="Absent" value={totals.absent ? String(totals.absent) : "None"} />
       </div>
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[44rem] text-left text-sm">
+        <table className="w-full min-w-[58rem] text-left text-sm">
           <thead className="text-[11px] uppercase tracking-wide text-muted">
             <tr>
-              {["Day", "In", "Lunch", "Out", "Late", "Overtime", "Worked"].map((label) => (
+              {["Day", "In", "Lunch out", "Lunch in", "Out", "Late", "Overtime", "Worked"].map((label) => (
                 <th key={label} className="px-3 py-2 font-medium">{label}</th>
               ))}
             </tr>
@@ -361,11 +285,12 @@ function DayTable({ days, now, today }: { days: { day: string; punches: TimePunc
             {days.map(({ day, punches }) => {
               const row = summarize(punches, now, day, today);
               return (
-                <tr key={day} className="border-t border-line">
+                <tr key={day} className="border-t border-line align-top">
                   <td className="px-3 py-2 font-medium text-ink">{dayLabel(day)}</td>
-                  <td className={`px-3 py-2 tabular-nums ${row.late ? "text-deep" : ""}`}>{row.start ? clockTime(row.start.at) : row.absent ? "Absent" : "—"}</td>
-                  <td className="px-3 py-2 tabular-nums">{minutesLabel(row.lunchMinutes)}</td>
-                  <td className={`px-3 py-2 tabular-nums ${row.early ? "text-deep" : ""}`}>{row.end ? clockTime(row.end.at) : "—"}</td>
+                  <PunchCell day={day} kind="start" punches={punches} empty={row.absent ? "Absent" : "—"} tone={row.late ? "text-deep" : ""} editable={editable} userId={userId} onChanged={onChanged} />
+                  <PunchCell day={day} kind="lunch_out" punches={punches} editable={editable} userId={userId} onChanged={onChanged} />
+                  <PunchCell day={day} kind="lunch_in" punches={punches} editable={editable} userId={userId} onChanged={onChanged} />
+                  <PunchCell day={day} kind="end" punches={punches} tone={row.early ? "text-deep" : ""} editable={editable} userId={userId} onChanged={onChanged} />
                   <td className={`px-3 py-2 tabular-nums ${row.late ? "font-semibold text-deep" : "text-muted"}`}>{row.late ? minutesLabel(row.late) : "—"}</td>
                   <td className={`px-3 py-2 tabular-nums ${row.overtime ? "font-semibold text-teal" : "text-muted"}`}>{row.overtime ? minutesLabel(row.overtime) : "—"}</td>
                   <td className="px-3 py-2 tabular-nums">{minutesLabel(row.worked)}</td>
@@ -376,6 +301,141 @@ function DayTable({ days, now, today }: { days: { day: string; punches: TimePunc
         </table>
       </div>
     </div>
+  );
+}
+
+function PunchCell({
+  day,
+  kind,
+  punches,
+  empty = "—",
+  tone = "",
+  editable,
+  userId,
+  onChanged,
+}: {
+  day: string;
+  kind: TimePunch["kind"];
+  punches: TimePunch[];
+  empty?: string;
+  tone?: string;
+  editable: boolean;
+  userId: string;
+  onChanged?: () => Promise<void>;
+}) {
+  const matches = punches.filter((punch) => punch.kind === kind);
+  if (!editable || !onChanged) {
+    return (
+      <td className={`px-3 py-2 tabular-nums ${tone}`}>
+        {matches.length ? matches.map((punch) => <span key={punch.id} className="block">{clockTime(punch.at)}</span>) : empty}
+      </td>
+    );
+  }
+  return (
+    <td className="px-3 py-2">
+      <div className="grid gap-1">
+        {matches.map((punch) => <EditPunch key={`${punch.id}-${punch.at}`} punch={punch} day={day} onChanged={onChanged} />)}
+        <AddPunch day={day} kind={kind} userId={userId} onChanged={onChanged} />
+      </div>
+    </td>
+  );
+}
+
+function EditPunch({ punch, day, onChanged }: { punch: TimePunch; day: string; onChanged: () => Promise<void> }) {
+  const original = pacificInput(punch.at).slice(11, 16);
+  const [value, setValue] = useState(original);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <input type="time" value={value} onChange={(event) => setValue(event.target.value)} className="h-8 rounded-md border border-line bg-surface px-1 text-sm text-ink" />
+      {value !== original ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError("");
+            void adjustPunch({ data: { id: punch.id, at: `${day}T${value}` } })
+              .then(async (result) => {
+                if (!result.ok) {
+                  setError(result.error);
+                  return;
+                }
+                await onChanged();
+              })
+              .catch(() => setError("Not saved"))
+              .finally(() => setBusy(false));
+          }}
+          className="text-xs font-semibold text-ink"
+        >
+          Save
+        </button>
+      ) : null}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          setError("");
+          void removePunch({ data: { id: punch.id } })
+            .then(async (result) => {
+              if (!result.ok) {
+                setError(result.error);
+                return;
+              }
+              await onChanged();
+            })
+            .catch(() => setError("Not removed"))
+            .finally(() => setBusy(false));
+        }}
+        className="text-xs font-semibold text-deep"
+      >
+        Remove
+      </button>
+      {error ? <span className="text-xs text-deep">{error}</span> : null}
+    </span>
+  );
+}
+
+function AddPunch({ day, kind, userId, onChanged }: { day: string; kind: TimePunch["kind"]; userId: string; onChanged: () => Promise<void> }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  if (!open) {
+    return (
+      <button type="button" onClick={() => setOpen(true)} className="text-left text-xs text-muted">Add</button>
+    );
+  }
+  return (
+    <span className="flex flex-wrap items-center gap-1">
+      <input type="time" value={value} onChange={(event) => setValue(event.target.value)} className="h-8 rounded-md border border-line bg-surface px-1 text-sm text-ink" />
+      <button
+        type="button"
+        disabled={busy || !value}
+        onClick={() => {
+          setBusy(true);
+          setError("");
+          void addPunch({ data: { userId, kind, at: `${day}T${value}` } })
+            .then(async (result) => {
+              if (!result.ok) {
+                setError(result.error);
+                return;
+              }
+              setOpen(false);
+              setValue("");
+              await onChanged();
+            })
+            .catch(() => setError("Not added"))
+            .finally(() => setBusy(false));
+        }}
+        className="text-xs font-semibold text-ink disabled:opacity-50"
+      >
+        Save
+      </button>
+      {error ? <span className="text-xs text-deep">{error}</span> : null}
+    </span>
   );
 }
 
@@ -493,9 +553,10 @@ export function TimeClock() {
             {summary.early ? ` · left ${minutesLabel(summary.early)} early` : ""}
             {summary.overtime ? ` · ${minutesLabel(summary.overtime)} overtime` : ""}
           </p>
-          <div className="mt-4 grid gap-3 sm:grid-cols-4">
+          <div className="mt-4 grid gap-3 sm:grid-cols-5">
             <ClockFact label="Start" value={summary.start ? clockTime(summary.start.at) : "—"} />
-            <ClockFact label="Lunch" value={summary.lunchMinutes == null ? "—" : minutesLabel(summary.lunchMinutes)} />
+            <ClockFact label="Lunch out" value={summary.lunchOut.length ? summary.lunchOut.map((punch) => clockTime(punch.at)).join(", ") : "—"} />
+            <ClockFact label="Lunch in" value={summary.lunchIn.length ? summary.lunchIn.map((punch) => clockTime(punch.at)).join(", ") : "—"} />
             <ClockFact label="End" value={summary.end ? clockTime(summary.end.at) : "—"} />
             <ClockFact label="Worked" value={minutesLabel(summary.worked)} />
           </div>
@@ -585,8 +646,7 @@ export function TimeClock() {
             </button>
           </form>
           <div className="mt-4">
-            <DayTable days={spanDays(data.from, data.to, data.report, data.today, true)} now={now} today={data.today} />
-            <PunchEditor userId={userId} punches={data.report} onChanged={async () => { await reload(); }} />
+            <DayTable days={spanDays(data.from, data.to, data.report, data.today, true)} now={now} today={data.today} userId={userId} onChanged={async () => { await reload(); }} />
           </div>
         </section>
       ) : null}
