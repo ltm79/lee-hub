@@ -115,7 +115,6 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
   const [period, setPeriod] = useState("");
   const [tab, setTab] = useState<Tab>("Overview");
   const [chartSpan, setChartSpan] = useState<"10" | "all">("10");
-  const [chartPage, setChartPage] = useState(0);
 
   function reload() {
     void listMarket()
@@ -183,11 +182,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
     sales: point.salesSf,
   }));
   const chartWindow = 40;
-  const chartPages = Math.max(1, Math.ceil(chartRows.length / chartWindow));
-  const chartIndex = Math.min(chartPage, chartPages - 1);
-  const chartEnd = chartRows.length - chartIndex * chartWindow;
-  const chartStart = Math.max(0, chartEnd - chartWindow);
-  const visibleCharts = chartSpan === "all" ? chartRows : chartRows.slice(chartStart, Math.max(chartStart, chartEnd));
+  const visibleCharts = chartSpan === "10" && chartRows.length > chartWindow ? chartRows.slice(chartRows.length - chartWindow) : chartRows;
   const chartFrom = visibleCharts[0]?.label ?? "";
   const chartTo = visibleCharts[visibleCharts.length - 1]?.label ?? "";
   const places = chosenPeriod ? placesFor(rows ?? [], chosenMarket, chosenSub, chosenPeriod.year, chosenPeriod.quarter) : [];
@@ -218,7 +213,6 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
               setMarket(value);
               setSubmarket("");
               setCity("");
-              setChartPage(0);
               setChartSpan("10");
             }}
           />
@@ -249,40 +243,6 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             onChange={setPeriod}
           />
       </div>
-
-      {chartRows.length > chartWindow ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2">
-          <span className="text-xs font-medium text-muted">Graphs</span>
-          <button
-            type="button"
-            onClick={() => {
-              setChartSpan("10");
-              setChartPage(0);
-            }}
-            className={chartSpan === "10" ? "h-9 rounded-md bg-ink px-3 text-sm font-semibold text-white" : "h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink"}
-          >
-            Last 10 years
-          </button>
-          {chartSpan === "10" && chartStart > 0 ? (
-            <button type="button" onClick={() => setChartPage(chartIndex + 1)} className="h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink">
-              Earlier 10 years
-            </button>
-          ) : null}
-          {chartSpan === "10" && chartIndex > 0 ? (
-            <button type="button" onClick={() => setChartPage(chartIndex - 1)} className="h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink">
-              Newer 10 years
-            </button>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => setChartSpan("all")}
-            className={chartSpan === "all" ? "h-9 rounded-md bg-ink px-3 text-sm font-semibold text-white" : "h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink"}
-          >
-            All
-          </button>
-          {chartFrom ? <span className="text-sm text-muted">{chartFrom} – {chartTo}</span> : null}
-        </div>
-      ) : null}
 
       {error ? <p className="mt-4 text-sm text-red-deep">{error}</p> : null}
       {!chosenPeriod ? (
@@ -341,6 +301,25 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
               {item}
             </button>
           ))}
+          {chartRows.length > chartWindow ? (
+            <div className="ml-auto flex shrink-0 items-center gap-1 pl-2">
+              <button
+                type="button"
+                onClick={() => setChartSpan("10")}
+                className={chartSpan === "10" ? "rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-white" : "rounded-lg px-3 py-2 text-sm font-medium text-muted transition duration-150 hover:bg-paper hover:text-ink"}
+              >
+                Last 10 years
+              </button>
+              <button
+                type="button"
+                onClick={() => setChartSpan("all")}
+                className={chartSpan === "all" ? "rounded-lg bg-ink px-3 py-2 text-sm font-semibold text-white" : "rounded-lg px-3 py-2 text-sm font-medium text-muted transition duration-150 hover:bg-paper hover:text-ink"}
+              >
+                All
+              </button>
+              {chartFrom ? <span className="px-2 text-xs text-muted">{chartFrom} – {chartTo}</span> : null}
+            </div>
+          ) : null}
         </div>
       </div>
 
