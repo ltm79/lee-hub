@@ -164,7 +164,7 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
         return;
       }
       const minutes = (new Date(back.at).getTime() - new Date(punch.at).getTime()) / 60000;
-      if (minutes >= 0 && minutes < 30) shortMeal.push(`${label} (${Math.round(minutes)}m)`);
+      if (minutes >= 0 && minutes < 60) shortMeal.push(`${label} (${Math.round(minutes)}m)`);
     });
     if ((row.worked ?? 0) > 10 * 60 && row.lunchOut.length < 2) secondMeal.push(label);
     if (row.early) early.push(label);
@@ -177,7 +177,7 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
   else if (onTime) notes.push({ watch: false, text: `On time at the start of ${onTime} weekday${onTime === 1 ? "" : "s"}.` });
   if (lateMeal.length) notes.push({ watch: true, text: `The first meal started after 5 hours on ${listed(lateMeal)}. In California it generally has to begin before the end of the 5th hour.` });
   if (missedMeal.length) notes.push({ watch: true, text: `No meal break on ${listed(missedMeal)}, and the day ran longer than 6 hours.` });
-  if (shortMeal.length) notes.push({ watch: true, text: `A meal was shorter than 30 minutes on ${listed(shortMeal)}.` });
+  if (shortMeal.length) notes.push({ watch: true, text: `Lunch was shorter than 1 hour on ${listed(shortMeal)}.` });
   if (secondMeal.length) notes.push({ watch: true, text: `No second meal on ${listed(secondMeal)}, and the day ran past 10 hours.` });
   if (early.length) notes.push({ watch: true, text: `Left before 5:00 PM on ${listed(early)}.` });
   if (overtime.length) notes.push({ watch: false, text: `Past 8 hours on ${listed(overtime)}.` });
@@ -666,7 +666,7 @@ export function TimeClock() {
       {data.canPunch ? (
       <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
         <h2 className="text-sm font-semibold text-ink">Your pattern</h2>
-        <p className="mt-1 text-sm text-muted">The last 14 days. A 30-minute meal can be waived only when the day is 6 hours or less. This is a punch pattern, not a payroll decision.</p>
+        <p className="mt-1 text-sm text-muted">The last 14 days. The office lunch is 1 hour, and it still needs to start before the end of the 5th hour. This is a punch pattern, not a payroll decision.</p>
         <ul className="mt-3 grid gap-2">
           {punchInsights(mine, now, data.today).map((note) => (
             <li key={note.text} className={`text-sm ${note.watch ? "text-deep" : "text-ink"}`}>{note.text}</li>
