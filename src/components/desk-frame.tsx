@@ -38,9 +38,9 @@ export function DeskFrame({
     );
   }
   const snap = portal.snap;
-  const canDeals = snap.member.role !== "staff" || snap.member.deals;
+  const canDeals = (snap.member.role !== "staff" && snap.member.role !== "operations") || snap.member.deals;
   const canBoard = LEADERBOARD_VISIBLE && (snap.member.role === "admin" || snap.member.shareholder);
-  const canClock = snap.member.role === "staff" || snap.member.role === "admin";
+  const canClock = snap.member.role === "staff" || snap.member.role === "operations";
   const links = canDeals
     ? snap.links
     : snap.links.filter((link) => !/\/(deals|vouchers)(?:\/|$|\?)/.test(link.url));

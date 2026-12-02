@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
+import { MEMBER_OFFICES } from "@/lib/portal.types";
 
 async function getDb() {
   const { getSql } = await import("@/lib/db");
@@ -85,23 +86,25 @@ function mapPunch(row: PunchRow): TimePunch | null {
 
 async function memberOf(userId: string) {
   const db = await getDb();
-  const rows = await db<{ role: string; active: unknown; operations: unknown; name: string }>`
-    select m.role, m.active, m.operations, u.name
+  const rows = await db<{ role: string; active: unknown; operations: unknown; name: string; email: string; office: string | null }>`
+    select m.role, m.active, m.operations, u.name, u.email, m.office
     from members m
     join "user" u on u.id = m.user_id
     where m.user_id = ${userId}
   `;
   const row = rows[0];
   if (!row || !flag(row.active)) return null;
-  const role = row.role === "admin" || row.role === "staff" || row.role === "assistant" ? row.role : "agent";
-  const staff = role === "staff";
+  const role = row.role === "admin" || row.role === "staff" || row.role === "assistant" || row.role === "operations" ? row.role : "agent";
+  const manager = role === "operations" || (role === "staff" && flag(row.operations));
   return {
     db,
     role,
     name: row.name,
-    canPunch: staff && !flag(row.operations),
-    canReport: role === "admin" || (staff && flag(row.operations)),
-    canOpen: staff || role === "admin",
+    email: row.email ?? "",
+    office: row.office ?? "",
+    canPunch: role === "staff" && !flag(row.operations),
+    canReport: manager,
+    canOpen: role === "staff" || manager,
   };
 }
 
@@ -138,7 +141,7 @@ export const loadTimeclock = createServerFn({ method: "GET" })
   .handler(async ({ context, data }) => {
     const member = await memberOf(context.userId);
     if (!member) return { ok: false as const, error: "This login cannot open the time clock." };
-    if (!member.canOpen) return { ok: false as const, error: "The time clock is for staff." };
+    if (!member.canOpen) return { ok: false as const, error: "The time clock is for staff. Reports are for an operations manager." };
     const today = pacificDay();
     const mine = await punchesFor(member.db, context.userId, addDays(today, -55), addDays(today, 1));
     const staff = member.canReport
@@ -146,7 +149,7 @@ export const loadTimeclock = createServerFn({ method: "GET" })
           select m.user_id, u.name
           from members m
           join "user" u on u.id = m.user_id
-          where m.active = true and m.role = 'staff'
+          where m.active = true and m.role = 'staff' and coalesce(m.operations, false) = false
           order by u.name
         `
       : [];
@@ -228,6 +231,15 @@ export const punchClock = createServerFn({ method: "POST" })
     if (kind === "lunch_out" && data?.confirm !== true && recent.some((punch) => punch.day === today && punch.kind === "lunch_out")) {
       return { ok: false, error: "Confirm that you meant to punch lunch out again." };
     }
+    const network = await officeNetwork(member.db, member.office);
+    if (network.length > 0) {
+      const seen = await clientAddress();
+      const onNetwork = network.some((row) => row.address === seen);
+      if (!onNetwork) {
+        await notifyOffsite(member.db, context.userId, member.name, member.email, member.office, seen, today);
+        return { ok: false, error: "The time clock only works from the office network." };
+      }
+    }
     try {
       await ensureTable(member.db);
       const at = new Date().toISOString();
@@ -278,7 +290,7 @@ async function staffName(db: Awaited<ReturnType<typeof getDb>>, userId: string) 
     select u.name
     from members m
     join "user" u on u.id = m.user_id
-    where m.user_id = ${userId} and m.active = true and m.role = 'staff'
+    where m.user_id = ${userId} and m.active = true and m.role = 'staff' and coalesce(m.operations, false) = false
   `;
   return rows[0]?.name ?? "";
 }
@@ -336,6 +348,158 @@ export const addPunch = createServerFn({ method: "POST" })
       insert into time_punches (id, user_id, person_name, kind, punched_at, note)
       values (${crypto.randomUUID()}, ${userId}, ${name}, ${kind}, ${at}, ${`Added by ${member.name}`.slice(0, 160)})
     `;
+    return { ok: true };
+  });
+
+function normalizeIp(value: string) {
+  let ip = value.trim().toLowerCase();
+  if (ip.startsWith("::ffff:")) ip = ip.slice(7);
+  const match = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+  if (!match) {
+    return ip.includes(":") && /^[0-9a-f:]+$/.test(ip) && ip.length <= 45 ? ip : "";
+  }
+  const parts = match.slice(1).map(Number);
+  return parts.every((part) => part <= 255) ? parts.join(".") : "";
+}
+
+async function clientAddress() {
+  const { getRequest } = await import("@tanstack/react-start/server");
+  const request = getRequest();
+  const forwarded = request.headers.get("x-forwarded-for") || request.headers.get("x-vercel-forwarded-for") || "";
+  const first = forwarded.split(",")[0] || request.headers.get("x-real-ip") || "";
+  return normalizeIp(first);
+}
+
+async function ensureNetworks(db: Awaited<ReturnType<typeof getDb>>) {
+  await db`
+    create table if not exists office_ips (
+      id text primary key,
+      office text not null,
+      label text not null,
+      address text not null,
+      created_at timestamptz not null default now()
+    )
+  `;
+  await db`
+    create table if not exists clock_ip_notices (
+      user_id text not null,
+      day text not null,
+      primary key (user_id, day)
+    )
+  `;
+}
+
+async function officeNetwork(db: Awaited<ReturnType<typeof getDb>>, office: string) {
+  await ensureNetworks(db);
+  if (!office) return [];
+  return db<{ address: string }>`
+    select address from office_ips where office = ${office}
+  `;
+}
+
+async function notifyOffsite(
+  db: Awaited<ReturnType<typeof getDb>>,
+  userId: string,
+  name: string,
+  email: string,
+  office: string,
+  seen: string,
+  day: string,
+) {
+  await ensureNetworks(db);
+  const marked = await db<{ user_id: string }>`
+    insert into clock_ip_notices (user_id, day)
+    values (${userId}, ${day})
+    on conflict (user_id, day) do nothing
+    returning user_id
+  `;
+  if (!marked[0]) return;
+  const people = await db<{ email: string }>`
+    select u.email
+    from members m
+    join "user" u on u.id = m.user_id
+    where m.active = true and m.role = 'operations' and u.email <> ''
+  `;
+  const to = [...new Set(people.map((person) => person.email.trim()).filter(Boolean))];
+  const key = process.env.SMTP2GO_API_KEY?.trim();
+  const from = email.trim();
+  if (!key || !from || to.length === 0) return;
+  await fetch("https://api.smtp2go.com/v3/email/send", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      accept: "application/json",
+      "X-Smtp2go-Api-Key": key,
+    },
+    body: JSON.stringify({
+      sender: name ? `${name} <${from}>` : from,
+      to,
+      subject: `Time clock outside the office — ${name || "Staff"}`,
+      text_body: [
+        `${name || "A staff member"} tried to use the time clock from outside the office.`,
+        "",
+        `Office: ${office || "Not set"}`,
+        `Address seen: ${seen || "Unknown"}`,
+        "",
+        "The punch was not saved. The clock only accepts the addresses saved for that office.",
+      ].join("\n"),
+      custom_headers: [{ header: "Reply-To", value: from }],
+    }),
+    signal: AbortSignal.timeout(8000),
+  }).catch(() => undefined);
+}
+
+async function requireAdminClock(userId: string) {
+  const member = await memberOf(userId);
+  return member?.role === "admin" ? member : null;
+}
+
+export const listClockIps = createServerFn({ method: "GET" })
+  .middleware([authMiddleware])
+  .handler(async ({ context }) => {
+    const member = await requireAdminClock(context.userId);
+    if (!member) return { ok: false as const, error: "An administrator sets the office addresses." };
+    await ensureNetworks(member.db);
+    const ips = await member.db<{ id: string; office: string; label: string; address: string }>`
+      select id, office, label, address from office_ips order by office, label, address
+    `;
+    return { ok: true as const, ips, here: await clientAddress() };
+  });
+
+export const saveClockIp = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { office?: string; label?: string; address?: string }) => data)
+  .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const member = await requireAdminClock(context.userId);
+    if (!member) return { ok: false, error: "An administrator sets the office addresses." };
+    const office = MEMBER_OFFICES.find((name) => name === text(data?.office)) ?? "";
+    const label = text(data?.label).trim().slice(0, 40);
+    const address = normalizeIp(text(data?.address));
+    if (!office) return { ok: false, error: "Choose an office." };
+    if (!label) return { ok: false, error: "Name the line, such as Primary or Backup." };
+    if (!address) return { ok: false, error: "Enter the public IP address for that line." };
+    await ensureNetworks(member.db);
+    const taken = await member.db<{ id: string }>`
+      select id from office_ips where office = ${office} and address = ${address}
+    `;
+    if (taken[0]) return { ok: false, error: "That address is already saved for this office." };
+    await member.db`
+      insert into office_ips (id, office, label, address)
+      values (${crypto.randomUUID()}, ${office}, ${label}, ${address})
+    `;
+    return { ok: true };
+  });
+
+export const removeClockIp = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { id?: string }) => data)
+  .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const member = await requireAdminClock(context.userId);
+    if (!member) return { ok: false, error: "An administrator sets the office addresses." };
+    const id = text(data?.id).slice(0, 80);
+    if (!id) return { ok: false, error: "Choose an address." };
+    await ensureNetworks(member.db);
+    await member.db`delete from office_ips where id = ${id}`;
     return { ok: true };
   });
 

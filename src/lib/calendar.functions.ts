@@ -105,14 +105,15 @@ async function memberOf(userId: string) {
   `;
   const row = rows[0];
   if (!row || !flag(row.active)) return null;
-  const role = row.role === "admin" || row.role === "staff" || row.role === "assistant" ? row.role : "agent";
+  const role = row.role === "admin" || row.role === "staff" || row.role === "assistant" || row.role === "operations" ? row.role : "agent";
+  const manager = role === "operations" || (role === "staff" && flag(row.operations));
   return {
     db,
     role,
     name: row.name,
     email: row.email,
-    canRequest: role === "staff" || role === "admin",
-    canReview: role === "admin" || (role === "staff" && flag(row.operations)),
+    canRequest: role === "staff" || role === "operations" || role === "admin",
+    canReview: manager || role === "admin",
   };
 }
 
@@ -144,7 +145,8 @@ async function reviewers(db: Awaited<ReturnType<typeof getDb>>, exceptId: string
     select u.email
     from members m
     join "user" u on u.id = m.user_id
-    where m.active = true and m.role = 'staff' and m.operations = true and m.user_id <> ${exceptId} and u.email <> ''
+    where m.active = true and m.user_id <> ${exceptId} and u.email <> ''
+      and (m.role = 'operations' or (m.role = 'staff' and m.operations = true))
   `;
   const emails = oms.map((row) => row.email.trim()).filter(Boolean);
   if (emails.length > 0) return [...new Set(emails)];

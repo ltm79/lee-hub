@@ -13,7 +13,7 @@ function DealsPage() {
   return (
     <DeskFrame section="deals">
       {(snap) =>
-        snap.member.role === "staff" && !snap.member.deals ? (
+        (snap.member.role === "staff" || snap.member.role === "operations") && !snap.member.deals ? (
           <p className="text-sm text-muted">Deal Desk is not turned on for this login. Ask an administrator.</p>
         ) : (
           <HomePage />

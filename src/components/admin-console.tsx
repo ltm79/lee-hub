@@ -20,10 +20,11 @@ import type { ActionResult, AdminLink, AdminPerson, AdminSnapshot, MemberRole } 
 import { shrinkHeadshot, initials } from "@/lib/headshot";
 import { saveMemberPhoto } from "@/lib/profile.functions";
 import { LEADERBOARD_VISIBLE } from "@/lib/leaderboard-visible";
+import { listClockIps, removeClockIp, saveClockIp } from "@/lib/timeclock.functions";
 import { MEMBER_OFFICES, roleLabel } from "@/lib/portal.types";
 
 function asRole(value: string): MemberRole {
-  if (value === "admin" || value === "staff" || value === "assistant") return value;
+  if (value === "admin" || value === "staff" || value === "assistant" || value === "operations") return value;
   return "agent";
 }
 
@@ -266,7 +267,12 @@ export function AdminConsole({
         />
       ) : null}
 
-      {panel === "office" ? <OfficePanel office={office} busy={busy} onRun={run} /> : null}
+      {panel === "office" ? (
+        <div>
+          <OfficePanel office={office} busy={busy} onRun={run} />
+          <ClockIps />
+        </div>
+      ) : null}
 
       <LoginDialog
         open={loginOpen}
@@ -630,7 +636,7 @@ function PeoplePanel({
       if (sort === "office") return (a.office || "\uffff").localeCompare(b.office || "\uffff") || byName;
       if (sort === "role") {
         const rank = (role: MemberRole | null) =>
-          role === "admin" ? 0 : role === "staff" ? 1 : role === "assistant" ? 2 : role === "agent" ? 3 : 4;
+          role === "admin" ? 0 : role === "operations" ? 1 : role === "staff" ? 2 : role === "assistant" ? 3 : role === "agent" ? 4 : 5;
         return rank(a.role) - rank(b.role) || byName;
       }
       return byName;
@@ -662,6 +668,7 @@ function PeoplePanel({
           <option value="all">All roles</option>
           <option value="agent">Agent</option>
           <option value="staff">Staff</option>
+          <option value="operations">Operations Manager</option>
           <option value="assistant">Assistant</option>
           <option value="admin">Administrator</option>
         </select>
@@ -707,9 +714,7 @@ function PeoplePanel({
                                 .join(", ") || "no agents linked"
                             }`
                           : ""
-                      }${person.role === "staff" && person.deals ? " · Deals" : ""}${
-                        person.role === "staff" && person.operations ? " · OM" : ""
-                      }${
+                      }${(person.role === "staff" || person.role === "operations") && person.deals ? " · Deals" : ""}${
                         person.role === "agent" && person.shareholder ? " · Shareholder" : ""
                       }${person.title ? ` · ${person.title}` : ""}${person.active ? "" : " · Off"}`}
                   {person.hasPassword ? "" : " · No password yet"}
@@ -770,6 +775,118 @@ function PeoplePanel({
         </ul>
       )}
     </div>
+  );
+}
+
+function ClockIps() {
+  const [ips, setIps] = useState<{ id: string; office: string; label: string; address: string }[]>([]);
+  const [here, setHere] = useState("");
+  const [office, setOffice] = useState<string>(MEMBER_OFFICES[0]);
+  const [label, setLabel] = useState("Primary");
+  const [address, setAddress] = useState("");
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function reload() {
+    const result = await listClockIps();
+    if (!result.ok) {
+      setNote(result.error);
+      return;
+    }
+    setIps(result.ips);
+    setHere(result.here);
+    setNote("");
+  }
+
+  useEffect(() => {
+    let cancel = false;
+    listClockIps()
+      .then((result) => {
+        if (cancel) return;
+        if (!result.ok) setNote(result.error);
+        else {
+          setIps(result.ips);
+          setHere(result.here);
+        }
+      })
+      .catch(() => {
+        if (!cancel) setNote("The office addresses could not be loaded.");
+      });
+    return () => {
+      cancel = true;
+    };
+  }, []);
+
+  return (
+    <section className="mt-10 max-w-lg">
+      <h2 className="text-sm font-semibold text-ink">Time clock addresses</h2>
+      <p className="mt-1 text-sm text-muted">Staff can punch only from these addresses. Give each office a primary line and a backup line. Until an office has one saved, that office can still punch from anywhere.</p>
+      {here ? <p className="mt-3 text-sm text-ink">This connection is {here}. Save it only if you are at that office.</p> : null}
+      <form
+        className="mt-4 flex flex-col gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setBusy(true);
+          setNote("");
+          void saveClockIp({ data: { office, label, address } })
+            .then(async (result) => {
+              if (!result.ok) {
+                setNote(result.error);
+                return;
+              }
+              setAddress("");
+              await reload();
+              setNote("Address saved.");
+            })
+            .catch(() => setNote("That address could not be saved."))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <label className="block text-sm font-medium">
+          Office
+          <select value={office} onChange={(event) => setOffice(event.target.value)} className="mt-2 h-10 w-full rounded-sm border border-line bg-surface px-3 text-base">
+            {MEMBER_OFFICES.map((name) => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        <label className="block text-sm font-medium">
+          Line
+          <select value={label} onChange={(event) => setLabel(event.target.value)} className="mt-2 h-10 w-full rounded-sm border border-line bg-surface px-3 text-base">
+            <option>Primary</option>
+            <option>Backup</option>
+          </select>
+        </label>
+        <TextField label="IP address" value={address} onChange={(event) => setAddress(event.target.value)} placeholder="203.0.113.10" required />
+        <Button type="submit" disabled={busy}>Save address</Button>
+      </form>
+      {note ? <p className="mt-3 text-sm text-ink">{note}</p> : null}
+      <ul className="mt-4 divide-y divide-line">
+        {ips.length ? ips.map((row) => (
+          <li key={row.id} className="flex items-center justify-between gap-3 py-3 text-sm">
+            <span className="text-ink">{row.office} · {row.label} · {row.address}</span>
+            <button
+              type="button"
+              className="font-medium text-deep"
+              onClick={() => {
+                setBusy(true);
+                void removeClockIp({ data: { id: row.id } })
+                  .then(async (result) => {
+                    if (!result.ok) {
+                      setNote(result.error);
+                      return;
+                    }
+                    await reload();
+                  })
+                  .finally(() => setBusy(false));
+              }}
+            >
+              Remove
+            </button>
+          </li>
+        )) : <li className="py-3 text-sm text-muted">No addresses saved yet.</li>}
+      </ul>
+    </section>
   );
 }
 
@@ -926,6 +1043,7 @@ function LoginDialog({
             <option value="agent">Agent</option>
             <option value="assistant">Assistant</option>
             <option value="staff">Staff</option>
+            <option value="operations">Operations Manager</option>
             <option value="admin">Administrator</option>
           </select>
         </label>
@@ -957,27 +1075,16 @@ function LoginDialog({
           </label>
         ) : null}
         {role === "assistant" ? <AgentChecks agents={agents} selected={agentIds} onChange={setAgentIds} /> : null}
-        {role === "staff" ? (
-          <>
-            <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={deals}
-                onChange={(event) => setDeals(event.target.checked)}
-                className="size-5 accent-crimson"
-              />
-              Can open Deals and receive voucher notices
-            </label>
-            <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
-              <input
-                type="checkbox"
-                checked={operations}
-                onChange={(event) => setOperations(event.target.checked)}
-                className="size-5 accent-crimson"
-              />
-              Operations manager — approves staff calendar requests
-            </label>
-          </>
+        {role === "staff" || role === "operations" ? (
+          <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+            <input
+              type="checkbox"
+              checked={deals}
+              onChange={(event) => setDeals(event.target.checked)}
+              className="size-5 accent-crimson"
+            />
+            Can open Deals and receive voucher notices
+          </label>
         ) : null}
         <div className="flex flex-col gap-2">
           <TextField
@@ -1155,27 +1262,16 @@ function PersonDialog({
               Shareholder — can see the Dealius leaderboard
             </label>
           ) : null}
-          {role === "staff" ? (
-            <>
-              <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
-                <input
-                  type="checkbox"
-                  checked={deals}
-                  onChange={(event) => setDeals(event.target.checked)}
-                  className="size-5 accent-crimson"
-                />
-                Can open Deals and receive voucher notices
-              </label>
-              <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
-                <input
-                  type="checkbox"
-                  checked={operations}
-                  onChange={(event) => setOperations(event.target.checked)}
-                  className="size-5 accent-crimson"
-                />
-                Operations manager — approves staff calendar requests
-              </label>
-            </>
+          {role === "staff" || role === "operations" ? (
+            <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
+              <input
+                type="checkbox"
+                checked={deals}
+                onChange={(event) => setDeals(event.target.checked)}
+                className="size-5 accent-crimson"
+              />
+              Can open Deals and receive voucher notices
+            </label>
           ) : null}
           <label className="flex min-h-11 items-center gap-3 text-sm font-medium">
             <input

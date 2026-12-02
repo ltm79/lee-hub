@@ -57,7 +57,7 @@ function normalizeUrl(raw: string): string | null {
 }
 
 function roleOf(value: unknown): MemberRole | null {
-  return value === "admin" || value === "staff" || value === "assistant" || value === "agent" ? value : null;
+  return value === "admin" || value === "staff" || value === "assistant" || value === "agent" || value === "operations" ? value : null;
 }
 
 function officeOf(value: unknown): "LA Central" | "City of Industry" | null {
@@ -66,7 +66,7 @@ function officeOf(value: unknown): "LA Central" | "City of Industry" | null {
 
 function deskRoleOf(role: MemberRole): "admin" | "staff" | "assistant" | "agent" {
   if (role === "admin") return "admin";
-  if (role === "staff") return "staff";
+  if (role === "staff" || role === "operations") return "staff";
   if (role === "assistant") return "assistant";
   return "agent";
 }
@@ -553,9 +553,9 @@ export const createLogin = createServerFn({ method: "POST" })
     const passwordError = await writePassword(userId, password);
     if (passwordError) return { ok: false, error: passwordError };
 
-    const deals = role === "staff" && Boolean(data?.deals);
+    const deals = (role === "staff" || role === "operations") && Boolean(data?.deals);
     const shareholder = role === "agent" && Boolean(data?.shareholder);
-    const operations = role === "staff" && Boolean(data?.operations);
+    const operations = role === "operations";
     await db`
       insert into members (user_id, role, active, title, office, deals, shareholder, operations)
       values (${userId}, ${role}, true, ${title}, ${office}, ${deals}, ${shareholder}, ${operations})
@@ -635,9 +635,9 @@ export const updateMember = createServerFn({ method: "POST" })
       `;
     }
 
-    const deals = role === "staff" && Boolean(data?.deals);
+    const deals = (role === "staff" || role === "operations") && Boolean(data?.deals);
     const shareholder = role === "agent" && Boolean(data?.shareholder);
-    const operations = role === "staff" && Boolean(data?.operations);
+    const operations = role === "operations";
     if (office) {
       await db`
         insert into members (user_id, role, active, title, office, deals, shareholder, operations)

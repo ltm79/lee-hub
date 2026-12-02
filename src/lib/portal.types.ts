@@ -27,10 +27,11 @@ export type Office = {
   tagline: string;
 };
 
-export type MemberRole = "admin" | "staff" | "assistant" | "agent";
+export type MemberRole = "admin" | "staff" | "assistant" | "agent" | "operations";
 
 export function roleLabel(role: MemberRole | null): string {
   if (role === "admin") return "Administrator";
+  if (role === "operations") return "Operations Manager";
   if (role === "staff") return "Staff";
   if (role === "assistant") return "Assistant";
   return "Agent";

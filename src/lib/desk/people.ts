@@ -88,7 +88,7 @@ async function linkHubMember(userId: string) {
   const role =
     row.role === "admin"
       ? "admin"
-      : row.role === "staff"
+      : row.role === "staff" || row.role === "operations"
         ? "staff"
         : row.role === "assistant"
           ? "assistant"
@@ -137,7 +137,7 @@ export async function canReviewDeals(
   const row = rows[0];
   if (!row || !flag(row.active)) return false;
   if (row.role === "admin") return true;
-  return row.role === "staff" && flag(row.deals);
+  return (row.role === "staff" || row.role === "operations") && flag(row.deals);
 }
 
 async function requireOffice(userId: string, roles: Role[]): Promise<Member> {
