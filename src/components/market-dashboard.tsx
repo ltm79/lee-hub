@@ -13,13 +13,13 @@ import {
 import { MarketData } from "@/components/market-data";
 import { listMarket } from "@/lib/market.functions";
 import {
-  change,
   compactSf,
-  deltaText,
   deltaTone,
   dollars,
   findPoint,
   fullSf,
+  movement,
+  movementText,
   percent,
   periodLabel,
   placeName,
@@ -87,8 +87,8 @@ function Kpi({
       <p className="text-[11px] font-medium uppercase tracking-wide text-muted">{label}</p>
       <p className="mt-1 text-3xl font-semibold tracking-tight text-ink">{value}</p>
       <p className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-semibold">
-        <span className={`rounded-full bg-paper px-2 py-0.5 ${deltaTone(field, yoy)}`}>YoY {deltaText(yoy) || "—"}</span>
-        <span className={`rounded-full bg-paper px-2 py-0.5 ${deltaTone(field, qoq)}`}>QoQ {deltaText(qoq) || "—"}</span>
+        <span className={`rounded-full bg-paper px-2 py-0.5 ${deltaTone(field, yoy)}`}>YoY {movementText(field, yoy) || "—"}</span>
+        <span className={`rounded-full bg-paper px-2 py-0.5 ${deltaTone(field, qoq)}`}>QoQ {movementText(field, qoq) || "—"}</span>
       </p>
     </article>
   );
@@ -176,8 +176,8 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
   const chosenPeriod = periods.find((point) => periodLabel(point.year, point.quarter) === period) ?? periods[0] ?? null;
   const priorQ = chosenPeriod ? findPoint(series.points, priorPeriod(chosenPeriod.year, chosenPeriod.quarter, 1).year, priorPeriod(chosenPeriod.year, chosenPeriod.quarter, 1).quarter) : null;
   const priorY = chosenPeriod ? findPoint(series.points, priorPeriod(chosenPeriod.year, chosenPeriod.quarter, 4).year, priorPeriod(chosenPeriod.year, chosenPeriod.quarter, 4).quarter) : null;
-  const qoqOf = (field: MarketField) => change(chosenPeriod?.[field] ?? null, priorQ?.[field] ?? null);
-  const yoyOf = (field: MarketField) => change(chosenPeriod?.[field] ?? null, priorY?.[field] ?? null);
+  const qoqOf = (field: MarketField) => movement(field, chosenPeriod?.[field] ?? null, priorQ?.[field] ?? null);
+  const yoyOf = (field: MarketField) => movement(field, chosenPeriod?.[field] ?? null, priorY?.[field] ?? null);
   const chartRows = series.points.map((point) => ({
     label: periodLabel(point.year, point.quarter),
     vacancy: point.vacancyRate,
@@ -515,8 +515,10 @@ function Overview({
           title="Vacancy vs availability"
           rows={chartRows}
           unit="percent"
-          bars={[{ key: "vacancy", name: "Vacancy", color: CRIMSON }]}
-          lines={[{ key: "availability", name: "Availability", color: TEAL }]}
+          lines={[
+            { key: "vacancy", name: "Vacancy", color: CRIMSON },
+            { key: "availability", name: "Availability", color: TEAL },
+          ]}
         />
         <section className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
           <h2 className="px-4 pt-4 text-sm font-semibold text-ink">Historic comparison</h2>
@@ -539,8 +541,8 @@ function Overview({
                     <td className="px-3 py-2 text-right tabular-nums">{format(priorY?.[field] ?? null)}</td>
                     <td className="px-3 py-2 text-right tabular-nums">{format(priorQ?.[field] ?? null)}</td>
                     <td className="px-3 py-2 text-right font-semibold tabular-nums">{format(current[field])}</td>
-                    <td className={`px-3 py-2 text-right tabular-nums ${deltaTone(field, qoqOf(field))}`}>{deltaText(qoqOf(field)) || "—"}</td>
-                    <td className={`px-4 py-2 text-right tabular-nums ${deltaTone(field, yoyOf(field))}`}>{deltaText(yoyOf(field)) || "—"}</td>
+                    <td className={`px-3 py-2 text-right tabular-nums ${deltaTone(field, qoqOf(field))}`}>{movementText(field, qoqOf(field)) || "—"}</td>
+                    <td className={`px-4 py-2 text-right tabular-nums ${deltaTone(field, yoyOf(field))}`}>{movementText(field, yoyOf(field)) || "—"}</td>
                   </tr>
                 ),
               )}

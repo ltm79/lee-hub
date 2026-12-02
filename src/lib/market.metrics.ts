@@ -128,6 +128,25 @@ export function change(current: number | null, prior: number | null) {
   return ((current - prior) / Math.abs(prior)) * 100;
 }
 
+const POINT_FIELDS = new Set<MarketField>(["vacancyRate", "availabilityRate", "capRate"]);
+const DOLLAR_FIELDS = new Set<MarketField>(["askingRent", "directRent", "salePricePsf"]);
+
+export function movement(field: MarketField, current: number | null, prior: number | null) {
+  if (current == null || prior == null) return null;
+  if (POINT_FIELDS.has(field) || DOLLAR_FIELDS.has(field)) return current - prior;
+  if (prior === 0) return null;
+  return ((current - prior) / Math.abs(prior)) * 100;
+}
+
+export function movementText(field: MarketField, value: number | null) {
+  if (value == null) return "";
+  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
+  const size = Math.abs(value);
+  if (POINT_FIELDS.has(field)) return `${sign}${size.toFixed(1)} pts`;
+  if (DOLLAR_FIELDS.has(field)) return `${sign}$${size.toFixed(2)}`;
+  return `${sign}${size.toFixed(1)}%`;
+}
+
 export function placesFor(rows: MarketPoint[], market: string, submarket: string, year: number, quarter: number) {
   const period = rows.filter((row) => row.market === market && row.year === year && row.quarter === quarter);
   const list = submarket
