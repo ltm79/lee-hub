@@ -52,6 +52,15 @@ export function MarketData({ rows, onChanged }: { rows: MarketPoint[]; onChanged
   const [replace, setReplace] = useState(false);
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [listPlace, setListPlace] = useState("");
+  const [pageSize, setPageSize] = useState(10);
+  const [page, setPage] = useState(0);
+  const places = [...new Set([...SUBMARKETS, ...rows.map((row) => row.market).filter(Boolean)])];
+  const filtered = rows.filter((row) => !listPlace || row.market === listPlace || row.submarket === listPlace);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
+  const currentPage = Math.min(page, pageCount - 1);
+  const start = currentPage * pageSize;
+  const visible = filtered.slice(start, start + pageSize);
   function knownPlace(row: MarketInput) {
     return SUBMARKETS.find((name) => name.toLowerCase() === row.market.trim().toLowerCase() || name.toLowerCase() === row.submarket.trim().toLowerCase());
   }
@@ -392,6 +401,25 @@ export function MarketData({ rows, onChanged }: { rows: MarketPoint[]; onChanged
       ) : null}
 
       <div className="overflow-x-auto rounded-lg border border-line bg-surface">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-3 py-3">
+          <label className="grid gap-1 text-xs font-medium text-muted">
+            Submarket
+            <select
+              value={listPlace}
+              onChange={(event) => {
+                setListPlace(event.target.value);
+                setPage(0);
+              }}
+              className="h-10 min-w-52 rounded-md border border-line bg-surface px-3 text-sm text-ink"
+            >
+              <option value="">All submarkets</option>
+              {places.map((name) => (
+                <option key={name} value={name}>{name}</option>
+              ))}
+            </select>
+          </label>
+          <p className="text-sm text-muted">{filtered.length === 0 ? "No rows" : `${filtered.length} ${filtered.length === 1 ? "row" : "rows"}`}</p>
+        </div>
         <table className="w-full min-w-[52rem] text-left text-sm">
           <thead className="text-[11px] uppercase tracking-wide text-muted">
             <tr>
@@ -401,7 +429,7 @@ export function MarketData({ rows, onChanged }: { rows: MarketPoint[]; onChanged
             </tr>
           </thead>
           <tbody>
-            {rows.map((row) => (
+            {visible.map((row) => (
               <tr key={row.id} className="border-t border-line">
                 <td className="px-3 py-2 font-medium">{periodLabel(row.year, row.quarter)}</td>
                 <td className="px-3 py-2">{row.market}</td>
@@ -423,6 +451,34 @@ export function MarketData({ rows, onChanged }: { rows: MarketPoint[]; onChanged
             ))}
           </tbody>
         </table>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-3 py-3">
+          <p className="text-sm text-muted">
+            {filtered.length === 0 ? "Nothing to show" : `Showing ${start + 1}–${Math.min(start + pageSize, filtered.length)} of ${filtered.length}`}
+          </p>
+          <div className="flex items-center gap-2">
+            <button type="button" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)} className="h-10 rounded-md border border-line px-3 text-sm font-semibold disabled:opacity-40">
+              Previous
+            </button>
+            <button type="button" disabled={currentPage >= pageCount - 1} onClick={() => setPage(currentPage + 1)} className="h-10 rounded-md border border-line px-3 text-sm font-semibold disabled:opacity-40">
+              Next
+            </button>
+            <label className="grid gap-1 text-xs font-medium text-muted">
+              Show
+              <select
+                value={pageSize}
+                onChange={(event) => {
+                  setPageSize(Number(event.target.value));
+                  setPage(0);
+                }}
+                className="h-10 rounded-md border border-line bg-surface px-3 text-sm text-ink"
+              >
+                {[10, 50, 100].map((size) => (
+                  <option key={size} value={size}>{size}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
       </div>
     </div>
   );
