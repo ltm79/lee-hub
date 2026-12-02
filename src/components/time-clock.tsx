@@ -218,6 +218,7 @@ export function TimeClock() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<TimePunch[]>([]);
   const [busy, setBusy] = useState(false);
+  const [running, setRunning] = useState(false);
   const [userId, setUserId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -269,7 +270,14 @@ export function TimeClock() {
     }
   }
 
-  if (!data) return <p className="text-sm text-muted">Loading the time clock…</p>;
+  if (!data) {
+    return (
+      <p className="flex items-center gap-2 text-sm text-muted">
+        <Spinner />
+        Loading the time clock…
+      </p>
+    );
+  }
   if (!data.ok) return <p className="text-sm text-deep">{error || data.error}</p>;
 
   const punches = [...data.mine, ...saved.filter((punch) => !data.mine.some((row) => row.id === punch.id))];
@@ -356,7 +364,8 @@ export function TimeClock() {
             className="mt-3 flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
               event.preventDefault();
-              void reload();
+              setRunning(true);
+              void reload().finally(() => setRunning(false));
             }}
           >
             <label className="grid gap-1 text-[11px] font-medium text-muted">
@@ -383,7 +392,10 @@ export function TimeClock() {
                 ))}
               </select>
             </label>
-            <button type="submit" className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white">Run report</button>
+            <button type="submit" disabled={running} className="inline-flex h-10 items-center gap-2 rounded-lg bg-ink px-4 text-sm font-semibold text-white disabled:opacity-60">
+              {running ? <Spinner light /> : null}
+              {running ? "Running…" : "Run report"}
+            </button>
           </form>
           <div className="mt-4 grid gap-4">
             {weekBlocks(data.from, data.to).map((week) => (
@@ -417,10 +429,20 @@ function Action({ label, onClick, disabled, primary }: { label: string; onClick:
       disabled={disabled}
       onClick={onClick}
       className={primary
-        ? "h-11 rounded-lg bg-deep px-4 text-sm font-semibold text-white disabled:opacity-50"
-        : "h-11 rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-ink disabled:opacity-50"}
+        ? "inline-flex h-11 items-center gap-2 rounded-lg bg-deep px-4 text-sm font-semibold text-white disabled:opacity-70"
+        : "inline-flex h-11 items-center gap-2 rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-ink disabled:opacity-70"}
     >
+      {disabled ? <Spinner light={primary} /> : null}
       {label}
     </button>
+  );
+}
+
+function Spinner({ light = false }: { light?: boolean }) {
+  return (
+    <span
+      className={`size-4 animate-spin rounded-full border-2 border-current border-r-transparent ${light ? "text-white" : "text-deep"}`}
+      aria-hidden="true"
+    />
   );
 }
