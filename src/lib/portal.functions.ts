@@ -102,7 +102,7 @@ function iconOf(value: unknown): string {
 }
 
 type UserRow = { id: string; name: string; email: string };
-type MemberRow = { role: string; active: unknown; title: string; deals: unknown; shareholder: unknown };
+type MemberRow = { role: string; active: unknown; title: string; deals: unknown; shareholder: unknown; office: string | null };
 
 async function readUser(userId: string) {
   const db = await getDb();
@@ -117,13 +117,13 @@ async function ensureMember(userId: string): Promise<
   | { status: "missing" }
   | { status: "pending"; name: string; email: string }
   | { status: "disabled"; name: string; email: string }
-  | { status: "ready"; name: string; email: string; role: MemberRole; title: string; deals: boolean; shareholder: boolean }
+  | { status: "ready"; name: string; email: string; role: MemberRole; title: string; deals: boolean; shareholder: boolean; office: string }
 > {
   const { db, user } = await readUser(userId);
   if (!user) return { status: "missing" };
 
   const existing = await db<MemberRow>`
-    select role, active, title, deals, shareholder from members where user_id = ${userId}
+    select role, active, title, deals, shareholder, office from members where user_id = ${userId}
   `;
   const member = existing[0];
   if (member) {
@@ -139,6 +139,7 @@ async function ensureMember(userId: string): Promise<
       title: member.title ?? "",
       deals: flag(member.deals),
       shareholder: flag(member.shareholder),
+      office: member.office ?? "",
     };
   }
 
@@ -157,6 +158,7 @@ async function ensureMember(userId: string): Promise<
     title: "Administrator",
     deals: true,
     shareholder: false,
+    office: "",
   };
 }
 
@@ -305,6 +307,7 @@ export const loadPortal = createServerFn({ method: "GET" })
         email: access.email,
         deals: access.deals,
         shareholder: access.shareholder,
+        office: access.office,
       },
       categories: categories.map(mapCategory),
       links: visible,

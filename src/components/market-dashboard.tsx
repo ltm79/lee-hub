@@ -106,7 +106,7 @@ function axis(value: number) {
   return compactSf(value).replace(" SF", "");
 }
 
-export function MarketInsight({ isAdmin }: { isAdmin: boolean }) {
+export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; homeMarket?: string }) {
   const [rows, setRows] = useState<MarketPoint[] | null>(null);
   const [error, setError] = useState("");
   const [market, setMarket] = useState("");
@@ -137,7 +137,8 @@ export function MarketInsight({ isAdmin }: { isAdmin: boolean }) {
   }, []);
 
   const markets = useMemo(() => [...new Set((rows ?? []).map((row) => row.market))].sort(), [rows]);
-  const chosenMarket = markets.includes(market) ? market : (markets[0] ?? "");
+  const fallback = markets.includes(homeMarket) ? homeMarket : (markets[0] ?? "");
+  const chosenMarket = markets.includes(market) ? market : fallback;
   const submarkets = useMemo(
     () => [...new Set((rows ?? []).filter((row) => row.market === chosenMarket && row.submarket).map((row) => row.submarket))].sort(),
     [rows, chosenMarket],

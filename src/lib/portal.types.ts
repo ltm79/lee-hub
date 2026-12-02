@@ -73,6 +73,7 @@ export type PortalReady = {
     email: string;
     deals: boolean;
     shareholder: boolean;
+    office: string;
   };
   categories: Category[];
   links: DeskLink[];
