@@ -95,7 +95,7 @@ async function memberOf(userId: string) {
     db,
     role,
     name: row.name,
-    canPunch: staff,
+    canPunch: staff || role === "admin",
     canReport: role === "admin" || (staff && flag(row.operations)),
     canOpen: staff || role === "admin",
   };
@@ -190,16 +190,16 @@ export const punchClock = createServerFn({ method: "POST" })
       .sort()
       .find((day) => {
         const dayPunches = recent.filter((punch) => punch.day === day);
-        return dayPunches.some((punch) => punch.kind === "start") && !dayPunches.some((punch) => punch.kind === "end");
+        const lastPunch = dayPunches[dayPunches.length - 1];
+        return lastPunch != null && lastPunch.kind !== "end";
       });
     if (openDay && openDay !== today && kind !== "end") {
-      return { ok: false, error: "End the open shift before starting another one." };
+      return { ok: false, error: `End the shift from ${openDay} before starting another one.` };
     }
     const current = recent.filter((punch) => punch.day === (openDay && kind === "end" ? openDay : today));
     const last = current[current.length - 1];
     const allowed =
-      !last ? kind === "start"
-      : last.kind === "end" ? false
+      !last || last.kind === "end" ? kind === "start"
       : last.kind === "lunch_out" ? kind === "lunch_in"
       : kind === "lunch_out" || kind === "end";
     if (!allowed) return { ok: false, error: "That punch does not follow the last one." };

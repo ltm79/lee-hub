@@ -56,34 +56,51 @@ function addDays(day: string, count: number) {
 }
 
 function summarize(punches: TimePunch[], now: number, day: string, today: string) {
-  const start = punches.find((punch) => punch.kind === "start");
-  const end = punches.find((punch) => punch.kind === "end");
-  const lunchOut = punches.filter((punch) => punch.kind === "lunch_out");
-  const lunchIn = punches.filter((punch) => punch.kind === "lunch_in");
-  let lunchMs = 0;
-  lunchOut.forEach((punch, index) => {
-    const back = lunchIn[index];
-    if (back) lunchMs += new Date(back.at).getTime() - new Date(punch.at).getTime();
-  });
-  const openLunch = lunchOut.length > lunchIn.length ? lunchOut[lunchOut.length - 1] : null;
-  let worked: number | null = null;
-  if (start) {
-    const stop = end ? new Date(end.at).getTime() : openLunch ? new Date(openLunch.at).getTime() : now;
-    worked = Math.max(0, stop - new Date(start.at).getTime() - lunchMs) / 60000;
+  const shifts: TimePunch[][] = [];
+  for (const punch of punches) {
+    if (punch.kind === "start" || shifts.length === 0) shifts.push([punch]);
+    else shifts[shifts.length - 1]?.push(punch);
   }
+  let lunchMs = 0;
+  let workedMs = 0;
+  let started = false;
+  for (const shift of shifts) {
+    const start = shift.find((punch) => punch.kind === "start");
+    const end = [...shift].reverse().find((punch) => punch.kind === "end");
+    const lunchOut = shift.filter((punch) => punch.kind === "lunch_out");
+    const lunchIn = shift.filter((punch) => punch.kind === "lunch_in");
+    let shiftLunch = 0;
+    lunchOut.forEach((punch, index) => {
+      const back = lunchIn[index];
+      if (back) shiftLunch += new Date(back.at).getTime() - new Date(punch.at).getTime();
+    });
+    lunchMs += shiftLunch;
+    if (!start) continue;
+    started = true;
+    const openLunch = lunchOut.length > lunchIn.length ? lunchOut[lunchOut.length - 1] : null;
+    const stop = end ? new Date(end.at).getTime() : openLunch ? new Date(openLunch.at).getTime() : now;
+    workedMs += Math.max(0, stop - new Date(start.at).getTime() - shiftLunch);
+  }
+  const start = punches.find((punch) => punch.kind === "start");
+  const end = [...punches].reverse().find((punch) => punch.kind === "end");
+  const lunchOut = punches.filter((punch) => punch.kind === "lunch_out");
+  const last = punches[punches.length - 1];
+  const open = last != null && last.kind !== "end" && last.kind !== undefined;
+  const worked = started ? workedMs / 60000 : null;
   const scheduled = isWeekday(day);
-  const late = start && scheduled ? Math.max(0, pacificMinutes(start.at) - START_MIN) : 0;
-  const early = end && scheduled ? Math.max(0, END_MIN - pacificMinutes(end.at)) : 0;
+  const startMinute = start ? pacificMinutes(start.at) : null;
+  const late = startMinute != null && scheduled && startMinute > START_MIN && startMinute <= END_MIN ? startMinute - START_MIN : 0;
+  const endMinute = end && last?.kind === "end" ? pacificMinutes(end.at) : null;
+  const early = endMinute != null && scheduled && endMinute < END_MIN && endMinute >= START_MIN ? END_MIN - endMinute : 0;
   const overtime = worked == null ? 0 : scheduled ? Math.max(0, worked - SHIFT_MIN) : worked;
   const absent = scheduled && !start && day < today;
   const waiting = scheduled && !start && day === today;
-  const status = absent ? "Absent" : waiting ? "Not in yet" : !start ? "Weekend" : !end && openLunch ? "At lunch" : !end ? "On shift" : "Done";
+  const status = absent ? "Absent" : waiting ? "Not in yet" : !start ? "Weekend" : last?.kind === "lunch_out" ? "At lunch" : open ? "On shift" : "Shift ended";
   return {
     start,
     end,
     lunchOut,
-    lunchIn,
-    lunchMinutes: lunchOut.length ? lunchMs / 60000 + (openLunch && !end ? (now - new Date(openLunch.at).getTime()) / 60000 : 0) : null,
+    lunchMinutes: last?.kind === "lunch_out" ? (lunchMs + now - new Date(last.at).getTime()) / 60000 : lunchOut.length ? lunchMs / 60000 : null,
     worked,
     late,
     early,
@@ -242,24 +259,27 @@ export function TimeClock() {
 
   const mine = spanDays(addDays(data.today, -13), data.today, data.mine, data.today);
   const todayPunches = data.mine.filter((punch) => punch.day === data.today);
-  const openPunchDay = [...data.mine].reverse().find((punch) => punch.kind === "start")?.day;
-  const open = openPunchDay && !data.mine.some((punch) => punch.day === openPunchDay && punch.kind === "end")
-    ? { day: openPunchDay, punches: data.mine.filter((punch) => punch.day === openPunchDay) }
-    : null;
-  const active = open ?? { day: data.today, punches: todayPunches };
+  const open = [...data.mine].reverse().find((punch) => {
+    const laterEnd = data.mine.some((item) => item.day === punch.day && item.kind === "end" && item.at > punch.at);
+    return punch.kind !== "end" && !laterEnd && (punch.kind === "start" || punch.kind === "lunch_out" || punch.kind === "lunch_in");
+  });
+  const active = open
+    ? { day: open.day, punches: data.mine.filter((punch) => punch.day === open.day) }
+    : { day: data.today, punches: todayPunches };
   const summary = summarize(active.punches, now, active.day, data.today);
   const last = active.punches[active.punches.length - 1];
-  const canLunch = data.canPunch && last && (last.kind === "start" || last.kind === "lunch_in") && active.day === data.today;
-  const canEnd = data.canPunch && last && last.kind !== "end" && last.kind !== "lunch_out";
-  const canReturn = data.canPunch && last?.kind === "lunch_out" && active.day === data.today;
-  const canStart = data.canPunch && !open;
+  const shiftOpen = last != null && last.kind !== "end";
+  const canLunch = data.canPunch && shiftOpen && last.kind !== "lunch_out";
+  const canEnd = data.canPunch && shiftOpen && last.kind !== "lunch_out";
+  const canReturn = data.canPunch && last?.kind === "lunch_out";
+  const canStart = data.canPunch && !shiftOpen;
 
   return (
     <div className="grid gap-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-ink">Time clock</h1>
-          <p className="mt-1 text-sm text-muted">{data.name} · Weekdays, 8:00 AM to 5:00 PM</p>
+          <p className="mt-1 text-sm text-muted">{data.name} · Punch any time. Weekdays are scheduled 8:00 AM to 5:00 PM.</p>
         </div>
         <p className="text-3xl font-semibold tabular-nums tracking-tight text-ink">
           {new Date(now).toLocaleTimeString("en-US", { timeZone: ZONE, hour: "numeric", minute: "2-digit" })}
