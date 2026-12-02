@@ -93,6 +93,31 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
   };
 }
 
+function mondayOf(day: string) {
+  const back = weekday(day) === 0 ? 6 : weekday(day) - 1;
+  return addDays(day, -back);
+}
+
+function weekBlocks(from: string, to: string) {
+  const start = mondayOf(from);
+  const end = mondayOf(to);
+  const first = start <= end ? start : end;
+  const last = start <= end ? end : start;
+  const blocks: { start: string; end: string }[] = [];
+  for (let day = first; day <= last && blocks.length < 16; day = addDays(day, 7)) {
+    blocks.push({ start: day, end: addDays(day, 4) });
+  }
+  return blocks.reverse();
+}
+function workWeeks(today: string) {
+  const current = mondayOf(today);
+  return Array.from({ length: 16 }, (_, index) => {
+    const start = addDays(current, -7 * index);
+    const end = addDays(start, 4);
+    const label = index === 0 ? `This week · ${dayLabel(start)} – ${dayLabel(end)}` : `${dayLabel(start)} – ${dayLabel(end)}`;
+    return { start, end, label };
+  });
+}
 function spanDays(from: string, to: string, punches: TimePunch[], today: string) {
   const grouped = new Map<string, TimePunch[]>();
   for (const punch of punches) {
@@ -288,7 +313,7 @@ export function TimeClock() {
       {data.canReport ? (
         <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Staff report</h2>
-          <p className="mt-1 text-sm text-muted">Operations managers can open any staff member.</p>
+          <p className="mt-1 text-sm text-muted">Pick one work week, or a run of weeks. Each week is Monday through Friday.</p>
           <form
             className="mt-3 flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
@@ -305,17 +330,32 @@ export function TimeClock() {
               </select>
             </label>
             <label className="grid gap-1 text-[11px] font-medium text-muted">
-              From
-              <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink" />
+              From week
+              <select value={mondayOf(from || data.today)} onChange={(event) => setFrom(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink">
+                {workWeeks(data.today).map((week) => (
+                  <option key={week.start} value={week.start}>{week.label}</option>
+                ))}
+              </select>
             </label>
             <label className="grid gap-1 text-[11px] font-medium text-muted">
-              To
-              <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink" />
+              Through week
+              <select value={mondayOf(to || data.today)} onChange={(event) => setTo(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink">
+                {workWeeks(data.today).map((week) => (
+                  <option key={week.start} value={week.start}>{week.label}</option>
+                ))}
+              </select>
             </label>
-            <button type="submit" className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white">Show</button>
+            <button type="submit" className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white">Run report</button>
           </form>
-          <div className="mt-3">
-            <DayTable days={spanDays(data.from, data.to, data.report, data.today)} now={now} today={data.today} />
+          <div className="mt-4 grid gap-4">
+            {weekBlocks(data.from, data.to).map((week) => (
+              <div key={week.start}>
+                <h3 className="text-sm font-semibold text-ink">{dayLabel(week.start)} – {dayLabel(week.end)}</h3>
+                <div className="mt-2">
+                  <DayTable days={spanDays(week.start, week.end, data.report, data.today)} now={now} today={data.today} />
+                </div>
+              </div>
+            ))}
           </div>
         </section>
       ) : null}

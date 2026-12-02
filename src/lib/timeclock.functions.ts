@@ -124,7 +124,7 @@ export const loadTimeclock = createServerFn({ method: "GET" })
     if (!member) return { ok: false as const, error: "This login cannot open the time clock." };
     if (!member.canOpen) return { ok: false as const, error: "The time clock is for staff." };
     const today = pacificDay();
-    const mine = await punchesFor(member.db, context.userId, addDays(today, -13), addDays(today, 1));
+    const mine = await punchesFor(member.db, context.userId, addDays(today, -55), addDays(today, 1));
     const staff = member.canReport
       ? await member.db<{ user_id: string; name: string }>`
           select m.user_id, u.name
@@ -142,10 +142,16 @@ export const loadTimeclock = createServerFn({ method: "GET" })
         : staff.some((person) => person.user_id === context.userId)
           ? context.userId
           : staff[0]?.user_id ?? "";
-    const from = dayOf(data?.from) || addDays(today, -todayWeekday(today) );
-    const to = dayOf(data?.to) || today;
+    const start = dayOf(data?.from) || today;
+    const end = dayOf(data?.to) || today;
+    const from = addDays(start, -todayWeekday(start));
+    let to = addDays(end, -todayWeekday(end) + 4);
+    if (to < from) to = addDays(from, 4);
     const report = member.canReport && reportUser
       ? await punchesFor(member.db, reportUser, from, addDays(to < from ? from : to, 1))
+      : [];
+    const trend = member.canReport && reportUser
+      ? await punchesFor(member.db, reportUser, addDays(today, -55), addDays(today, 1))
       : [];
     return {
       ok: true as const,
@@ -159,6 +165,7 @@ export const loadTimeclock = createServerFn({ method: "GET" })
       from,
       to: to < from ? from : to,
       report,
+      trend,
     };
   });
 
