@@ -251,14 +251,13 @@ export const reviewCalendarRequest = createServerFn({ method: "POST" })
     `;
     const event = rows[0];
     if (!event || event.status !== "pending") return { ok: false, error: "That request is no longer waiting." };
-    if (event.user_id === context.userId) return { ok: false, error: "Someone else has to review your own request." };
     await member.db`
       update calendar_events
       set status = ${decision}, reviewer_name = ${member.name}, review_note = ${note}, reviewed_at = now()
       where id = ${id}
     `;
     const people = await member.db<{ email: string }>`select email from "user" where id = ${event.user_id}`;
-    const to = people[0]?.email?.trim() ? [people[0].email.trim()] : [];
+    const to = people[0]?.email?.trim() && event.user_id !== context.userId ? [people[0].email.trim()] : [];
     const mailed = await mail(
       member.email,
       member.name,
