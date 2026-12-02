@@ -1,10 +1,10 @@
 import { useEffect, useState, type MouseEvent, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
-import { BadgeCheck, BarChart3, Briefcase, CalendarDays, LayoutGrid, Menu, Settings, Trophy, Users, X } from "lucide-react";
+import { BadgeCheck, BarChart3, Briefcase, CalendarDays, Clock, LayoutGrid, Menu, Settings, Trophy, Users, X } from "lucide-react";
 import { UserButton } from "@/lib/auth/gates";
 import { LeeLogo } from "@/components/mark";
 
-export type DeskSection = "desk" | "market" | "deals" | "closed" | "people" | "admin" | "board" | "calendar";
+export type DeskSection = "desk" | "market" | "deals" | "closed" | "people" | "admin" | "board" | "calendar" | "time";
 
 export type HubGroup = { id: string; name: string; tone: number };
 
@@ -49,9 +49,10 @@ export function hubGroups(
   return groups;
 }
 
-const NAV: { id: DeskSection; label: string; to: "/" | "/market" | "/deals" | "/closed" | "/leaderboard" | "/people" | "/admin" | "/calendar"; icon: typeof LayoutGrid }[] = [
+const NAV: { id: DeskSection; label: string; to: "/" | "/market" | "/deals" | "/closed" | "/leaderboard" | "/people" | "/admin" | "/calendar" | "/time"; icon: typeof LayoutGrid }[] = [
   { id: "desk", label: "Hub", to: "/", icon: LayoutGrid },
   { id: "calendar", label: "Staff Calendar", to: "/calendar", icon: CalendarDays },
+  { id: "time", label: "Time clock", to: "/time", icon: Clock },
   { id: "market", label: "Market Analytics", to: "/market", icon: BarChart3 },
   { id: "deals", label: "Deal Submission", to: "/deals", icon: Briefcase },
   { id: "closed", label: "Closed deals", to: "/closed", icon: BadgeCheck },
@@ -76,6 +77,7 @@ function NavList({
   isAdmin,
   canDeals,
   canBoard,
+  canClock,
   groups,
   activeGroup,
   onNavigate,
@@ -84,6 +86,7 @@ function NavList({
   isAdmin: boolean;
   canDeals: boolean;
   canBoard: boolean;
+  canClock: boolean;
   groups: HubGroup[];
   activeGroup: string;
   onNavigate?: () => void;
@@ -99,7 +102,7 @@ function NavList({
 
   return (
     <nav className="flex flex-col gap-1">
-      {NAV.filter((item) => (item.id !== "admin" || isAdmin) && (item.id !== "people" || isAdmin) && (item.id !== "closed" || isAdmin) && (item.id !== "deals" || canDeals) && (item.id !== "board" || canBoard)).map((item) => {
+      {NAV.filter((item) => (item.id !== "admin" || isAdmin) && (item.id !== "people" || isAdmin) && (item.id !== "closed" || isAdmin) && (item.id !== "deals" || canDeals) && (item.id !== "board" || canBoard) && (item.id !== "time" || canClock)).map((item) => {
         const Icon = item.icon;
         const active = item.id === section;
         return (
@@ -175,6 +178,7 @@ export function Shell({
   isAdmin,
   canDeals,
   canBoard,
+  canClock,
   groups = [],
   children,
 }: {
@@ -183,6 +187,7 @@ export function Shell({
   isAdmin: boolean;
   canDeals: boolean;
   canBoard: boolean;
+  canClock: boolean;
   groups?: HubGroup[];
   children: ReactNode;
 }) {
@@ -216,7 +221,7 @@ export function Shell({
       <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-surface px-4 py-6 text-ink md:flex">
         <BrandLockup city={city} variant="rail" />
         <div className="mt-8 min-h-0 flex-1 overflow-y-auto">
-          <NavList section={section} isAdmin={isAdmin} canDeals={canDeals} canBoard={canBoard} groups={groups} activeGroup={activeGroup} />
+          <NavList section={section} isAdmin={isAdmin} canDeals={canDeals} canBoard={canBoard} canClock={canClock} groups={groups} activeGroup={activeGroup} />
         </div>
         <div className="mt-4 border-t border-line pt-4 [&_span]:max-w-36 [&_span]:truncate">
           <UserButton />
@@ -237,7 +242,7 @@ export function Shell({
         </header>
         {open ? (
           <div className="border-b border-line bg-surface px-4 py-4 text-ink md:hidden">
-            <NavList section={section} isAdmin={isAdmin} canDeals={canDeals} canBoard={canBoard} groups={groups} activeGroup={activeGroup} onNavigate={() => setOpen(false)} />
+            <NavList section={section} isAdmin={isAdmin} canDeals={canDeals} canBoard={canBoard} canClock={canClock} groups={groups} activeGroup={activeGroup} onNavigate={() => setOpen(false)} />
             <div className="mt-4 border-t border-line pt-4 [&_span]:truncate">
               <UserButton />
             </div>

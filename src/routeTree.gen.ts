@@ -19,6 +19,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as MarketRouteImport } from './routes/market'
 import { Route as PeopleRouteImport } from './routes/people'
 import { Route as ProfileRouteImport } from './routes/profile'
+import { Route as TimeRouteImport } from './routes/time'
 import { Route as VouchersIdRouteImport } from './routes/vouchers/$id'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 
@@ -72,6 +73,11 @@ const ProfileRoute = ProfileRouteImport.update({
   path: '/profile',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TimeRoute = TimeRouteImport.update({
+  id: '/time',
+  path: '/time',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const VouchersIdRoute = VouchersIdRouteImport.update({
   id: '/vouchers/$id',
   path: '/vouchers/$id',
@@ -94,6 +100,7 @@ export interface FileRoutesByFullPath {
   '/market': typeof MarketRoute
   '/people': typeof PeopleRoute
   '/profile': typeof ProfileRoute
+  '/time': typeof TimeRoute
   '/vouchers/$id': typeof VouchersIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
@@ -108,6 +115,7 @@ export interface FileRoutesByTo {
   '/market': typeof MarketRoute
   '/people': typeof PeopleRoute
   '/profile': typeof ProfileRoute
+  '/time': typeof TimeRoute
   '/vouchers/$id': typeof VouchersIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
@@ -123,6 +131,7 @@ export interface FileRoutesById {
   '/market': typeof MarketRoute
   '/people': typeof PeopleRoute
   '/profile': typeof ProfileRoute
+  '/time': typeof TimeRoute
   '/vouchers/$id': typeof VouchersIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
 }
@@ -139,6 +148,7 @@ export interface FileRouteTypes {
     | '/market'
     | '/people'
     | '/profile'
+    | '/time'
     | '/vouchers/$id'
     | '/api/auth/$'
   fileRoutesByTo: FileRoutesByTo
@@ -153,6 +163,7 @@ export interface FileRouteTypes {
     | '/market'
     | '/people'
     | '/profile'
+    | '/time'
     | '/vouchers/$id'
     | '/api/auth/$'
   id:
@@ -167,6 +178,7 @@ export interface FileRouteTypes {
     | '/market'
     | '/people'
     | '/profile'
+    | '/time'
     | '/vouchers/$id'
     | '/api/auth/$'
   fileRoutesById: FileRoutesById
@@ -182,6 +194,7 @@ export interface RootRouteChildren {
   MarketRoute: typeof MarketRoute
   PeopleRoute: typeof PeopleRoute
   ProfileRoute: typeof ProfileRoute
+  TimeRoute: typeof TimeRoute
   VouchersIdRoute: typeof VouchersIdRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
 }
@@ -258,6 +271,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ProfileRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/time': {
+      id: '/time'
+      path: '/time'
+      fullPath: '/time'
+      preLoaderRoute: typeof TimeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/vouchers/$id': {
       id: '/vouchers/$id'
       path: '/vouchers/$id'
@@ -286,6 +306,7 @@ const rootRouteChildren: RootRouteChildren = {
   MarketRoute: MarketRoute,
   PeopleRoute: PeopleRoute,
   ProfileRoute: ProfileRoute,
+  TimeRoute: TimeRoute,
   VouchersIdRoute: VouchersIdRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
 }

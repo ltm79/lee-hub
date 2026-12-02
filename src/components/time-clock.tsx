@@ -1,0 +1,348 @@
+import { useEffect, useState } from "react";
+import { loadTimeclock, punchClock, type TimePunch } from "@/lib/timeclock.functions";
+
+const ZONE = "America/Los_Angeles";
+
+const LABELS: Record<TimePunch["kind"], string> = {
+  start: "Start shift",
+  lunch_out: "Lunch out",
+  lunch_in: "Lunch in",
+  end: "End shift",
+};
+
+function clockTime(value: string) {
+  return new Date(value).toLocaleTimeString("en-US", { timeZone: ZONE, hour: "numeric", minute: "2-digit" });
+}
+
+function dayLabel(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, (month || 1) - 1, day || 1).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" });
+}
+
+function minutesLabel(value: number | null) {
+  if (value == null) return "—";
+  const minutes = Math.max(0, Math.round(value));
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return hours ? `${hours}h ${rest}m` : `${rest}m`;
+}
+
+const START_MIN = 8 * 60;
+const END_MIN = 17 * 60;
+const SHIFT_MIN = 8 * 60;
+
+function pacificMinutes(value: string) {
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: ZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(value));
+  const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
+  const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+  return hour * 60 + minute;
+}
+
+function weekday(day: string) {
+  const [year, month, date] = day.split("-").map(Number);
+  return new Date(Date.UTC(year, (month || 1) - 1, date || 1)).getUTCDay();
+}
+
+function isWeekday(day: string) {
+  const dayNumber = weekday(day);
+  return dayNumber >= 1 && dayNumber <= 5;
+}
+
+function addDays(day: string, count: number) {
+  const [year, month, date] = day.split("-").map(Number);
+  const next = new Date(Date.UTC(year, (month || 1) - 1, date || 1));
+  next.setUTCDate(next.getUTCDate() + count);
+  return next.toISOString().slice(0, 10);
+}
+
+function summarize(punches: TimePunch[], now: number, day: string, today: string) {
+  const start = punches.find((punch) => punch.kind === "start");
+  const end = punches.find((punch) => punch.kind === "end");
+  const lunchOut = punches.filter((punch) => punch.kind === "lunch_out");
+  const lunchIn = punches.filter((punch) => punch.kind === "lunch_in");
+  let lunchMs = 0;
+  lunchOut.forEach((punch, index) => {
+    const back = lunchIn[index];
+    if (back) lunchMs += new Date(back.at).getTime() - new Date(punch.at).getTime();
+  });
+  const openLunch = lunchOut.length > lunchIn.length ? lunchOut[lunchOut.length - 1] : null;
+  let worked: number | null = null;
+  if (start) {
+    const stop = end ? new Date(end.at).getTime() : openLunch ? new Date(openLunch.at).getTime() : now;
+    worked = Math.max(0, stop - new Date(start.at).getTime() - lunchMs) / 60000;
+  }
+  const scheduled = isWeekday(day);
+  const late = start && scheduled ? Math.max(0, pacificMinutes(start.at) - START_MIN) : 0;
+  const early = end && scheduled ? Math.max(0, END_MIN - pacificMinutes(end.at)) : 0;
+  const overtime = worked == null ? 0 : scheduled ? Math.max(0, worked - SHIFT_MIN) : worked;
+  const absent = scheduled && !start && day < today;
+  const waiting = scheduled && !start && day === today;
+  const status = absent ? "Absent" : waiting ? "Not in yet" : !start ? "Weekend" : !end && openLunch ? "At lunch" : !end ? "On shift" : "Done";
+  return {
+    start,
+    end,
+    lunchOut,
+    lunchIn,
+    lunchMinutes: lunchOut.length ? lunchMs / 60000 + (openLunch && !end ? (now - new Date(openLunch.at).getTime()) / 60000 : 0) : null,
+    worked,
+    late,
+    early,
+    overtime,
+    absent,
+    status,
+  };
+}
+
+function spanDays(from: string, to: string, punches: TimePunch[], today: string) {
+  const grouped = new Map<string, TimePunch[]>();
+  for (const punch of punches) {
+    const list = grouped.get(punch.day) ?? [];
+    list.push(punch);
+    grouped.set(punch.day, list);
+  }
+  const end = to > today ? today : to;
+  const days: { day: string; punches: TimePunch[] }[] = [];
+  for (let day = from; day <= end; day = addDays(day, 1)) {
+    const list = grouped.get(day) ?? [];
+    if (!isWeekday(day) && list.length === 0) continue;
+    days.push({ day, punches: list });
+  }
+  return days.reverse();
+}
+
+function tally(days: { day: string; punches: TimePunch[] }[], now: number, today: string) {
+  return days.reduce(
+    (sum, item) => {
+      const row = summarize(item.punches, now, item.day, today);
+      return {
+        worked: sum.worked + (row.worked ?? 0),
+        late: sum.late + row.late,
+        lateDays: sum.lateDays + (row.late > 0 ? 1 : 0),
+        early: sum.early + row.early,
+        overtime: sum.overtime + row.overtime,
+        absent: sum.absent + (row.absent ? 1 : 0),
+      };
+    },
+    { worked: 0, late: 0, lateDays: 0, early: 0, overtime: 0, absent: 0 },
+  );
+}
+
+function DayTable({ days, now, today }: { days: { day: string; punches: TimePunch[] }[]; now: number; today: string }) {
+  if (!days.length) return <p className="text-sm text-muted">No days in this range.</p>;
+  const totals = tally(days, now, today);
+  return (
+    <div className="grid gap-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <ClockFact label="Worked" value={minutesLabel(totals.worked)} />
+        <ClockFact label="Late" value={totals.lateDays ? `${totals.lateDays} day${totals.lateDays === 1 ? "" : "s"} · ${minutesLabel(totals.late)}` : "None"} />
+        <ClockFact label="Overtime" value={totals.overtime ? minutesLabel(totals.overtime) : "None"} />
+        <ClockFact label="Absent" value={totals.absent ? String(totals.absent) : "None"} />
+      </div>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[44rem] text-left text-sm">
+          <thead className="text-[11px] uppercase tracking-wide text-muted">
+            <tr>
+              {["Day", "In", "Lunch", "Out", "Late", "Overtime", "Worked"].map((label) => (
+                <th key={label} className="px-3 py-2 font-medium">{label}</th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {days.map(({ day, punches }) => {
+              const row = summarize(punches, now, day, today);
+              return (
+                <tr key={day} className="border-t border-line">
+                  <td className="px-3 py-2 font-medium text-ink">{dayLabel(day)}</td>
+                  <td className={`px-3 py-2 tabular-nums ${row.late ? "text-deep" : ""}`}>{row.start ? clockTime(row.start.at) : row.absent ? "Absent" : "—"}</td>
+                  <td className="px-3 py-2 tabular-nums">{minutesLabel(row.lunchMinutes)}</td>
+                  <td className={`px-3 py-2 tabular-nums ${row.early ? "text-deep" : ""}`}>{row.end ? clockTime(row.end.at) : "—"}</td>
+                  <td className={`px-3 py-2 tabular-nums ${row.late ? "font-semibold text-deep" : "text-muted"}`}>{row.late ? minutesLabel(row.late) : "—"}</td>
+                  <td className={`px-3 py-2 tabular-nums ${row.overtime ? "font-semibold text-teal" : "text-muted"}`}>{row.overtime ? minutesLabel(row.overtime) : "—"}</td>
+                  <td className="px-3 py-2 tabular-nums">{minutesLabel(row.worked)}</td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+export function TimeClock() {
+  const [now, setNow] = useState(() => Date.now());
+  const [data, setData] = useState<Awaited<ReturnType<typeof loadTimeclock>> | { ok: false; error: string } | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [userId, setUserId] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+
+  async function reload(next?: { userId?: string; from?: string; to?: string }) {
+    const result = await loadTimeclock({ data: { userId: next?.userId ?? userId, from: next?.from ?? from, to: next?.to ?? to } }).catch(() => ({
+      ok: false as const,
+      error: "The time clock could not be loaded.",
+    }));
+    setData(result);
+    if (!result.ok) setError(result.error);
+    else {
+      setError("");
+      setUserId(result.reportUser);
+      setFrom(result.from);
+      setTo(result.to);
+    }
+  }
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    void reload();
+    return () => window.clearInterval(timer);
+    // The first load uses the server's default week.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  async function punch(kind: TimePunch["kind"]) {
+    setBusy(true);
+    const result = await punchClock({ data: { kind } }).catch(() => ({ ok: false as const, error: "The punch could not be saved." }));
+    setBusy(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    await reload();
+  }
+
+  if (!data) return <p className="text-sm text-muted">Loading the time clock…</p>;
+  if (!data.ok) return <p className="text-sm text-deep">{error || data.error}</p>;
+
+  const mine = spanDays(addDays(data.today, -13), data.today, data.mine, data.today);
+  const todayPunches = data.mine.filter((punch) => punch.day === data.today);
+  const openPunchDay = [...data.mine].reverse().find((punch) => punch.kind === "start")?.day;
+  const open = openPunchDay && !data.mine.some((punch) => punch.day === openPunchDay && punch.kind === "end")
+    ? { day: openPunchDay, punches: data.mine.filter((punch) => punch.day === openPunchDay) }
+    : null;
+  const active = open ?? { day: data.today, punches: todayPunches };
+  const summary = summarize(active.punches, now, active.day, data.today);
+  const last = active.punches[active.punches.length - 1];
+  const canLunch = data.canPunch && last && (last.kind === "start" || last.kind === "lunch_in") && active.day === data.today;
+  const canEnd = data.canPunch && last && last.kind !== "end" && last.kind !== "lunch_out";
+  const canReturn = data.canPunch && last?.kind === "lunch_out" && active.day === data.today;
+  const canStart = data.canPunch && !open;
+
+  return (
+    <div className="grid gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-ink">Time clock</h1>
+          <p className="mt-1 text-sm text-muted">{data.name} · Weekdays, 8:00 AM to 5:00 PM</p>
+        </div>
+        <p className="text-3xl font-semibold tabular-nums tracking-tight text-ink">
+          {new Date(now).toLocaleTimeString("en-US", { timeZone: ZONE, hour: "numeric", minute: "2-digit" })}
+        </p>
+      </div>
+
+      {error ? <p className="text-sm text-deep">{error}</p> : null}
+
+      {data.canPunch ? (
+        <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
+          <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
+            {summary.status}
+            {open && open.day !== data.today ? ` · ${dayLabel(open.day)} still open` : ""}
+            {summary.late ? ` · ${minutesLabel(summary.late)} late` : summary.start && isWeekday(active.day) ? " · On time" : ""}
+            {summary.early ? ` · left ${minutesLabel(summary.early)} early` : ""}
+            {summary.overtime ? ` · ${minutesLabel(summary.overtime)} overtime` : ""}
+          </p>
+          <div className="mt-4 grid gap-3 sm:grid-cols-4">
+            <ClockFact label="Start" value={summary.start ? clockTime(summary.start.at) : "—"} />
+            <ClockFact label="Lunch" value={summary.lunchMinutes == null ? "—" : minutesLabel(summary.lunchMinutes)} />
+            <ClockFact label="End" value={summary.end ? clockTime(summary.end.at) : "—"} />
+            <ClockFact label="Worked" value={minutesLabel(summary.worked)} />
+          </div>
+          <div className="mt-4 flex flex-wrap gap-2">
+            {canStart ? <Action label="Start shift" disabled={busy} onClick={() => punch("start")} primary /> : null}
+            {canLunch ? <Action label="Lunch out" disabled={busy} onClick={() => punch("lunch_out")} /> : null}
+            {canReturn ? <Action label="Lunch in" disabled={busy} onClick={() => punch("lunch_in")} primary /> : null}
+            {canEnd ? <Action label="End shift" disabled={busy} onClick={() => punch("end")} /> : null}
+          </div>
+          <ol className="mt-4 divide-y divide-line">
+            {active.punches.length ? active.punches.map((punch) => (
+              <li key={punch.id} className="flex items-center justify-between py-2 text-sm">
+                <span className="text-ink-soft">{LABELS[punch.kind]}</span>
+                <span className="font-medium tabular-nums text-ink">{clockTime(punch.at)}</span>
+              </li>
+            )) : <li className="py-2 text-sm text-muted">No punches yet today.</li>}
+          </ol>
+        </section>
+      ) : null}
+
+      {data.canPunch ? (
+      <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
+        <h2 className="text-sm font-semibold text-ink">My days</h2>
+        <p className="mt-1 text-sm text-muted">The last 14 days. Late means after 8:00 AM. Overtime is anything past 8 hours, or a weekend shift. A red out time is before 5:00 PM.</p>
+        <div className="mt-3">
+          <DayTable days={mine} now={now} today={data.today} />
+        </div>
+      </section>
+      ) : null}
+
+      {data.canReport ? (
+        <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
+          <h2 className="text-sm font-semibold text-ink">Staff report</h2>
+          <p className="mt-1 text-sm text-muted">Operations managers can open any staff member.</p>
+          <form
+            className="mt-3 flex flex-wrap items-end gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void reload();
+            }}
+          >
+            <label className="grid gap-1 text-[11px] font-medium text-muted">
+              Employee
+              <select value={userId} onChange={(event) => setUserId(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink">
+                {data.staff.map((person) => (
+                  <option key={person.userId} value={person.userId}>{person.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="grid gap-1 text-[11px] font-medium text-muted">
+              From
+              <input type="date" value={from} onChange={(event) => setFrom(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink" />
+            </label>
+            <label className="grid gap-1 text-[11px] font-medium text-muted">
+              To
+              <input type="date" value={to} onChange={(event) => setTo(event.target.value)} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink" />
+            </label>
+            <button type="submit" className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white">Show</button>
+          </form>
+          <div className="mt-3">
+            <DayTable days={spanDays(data.from, data.to, data.report, data.today)} now={now} today={data.today} />
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
+}
+
+function ClockFact({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-lg bg-paper px-3 py-3">
+      <p className="text-[11px] font-medium uppercase tracking-wide text-muted">{label}</p>
+      <p className="mt-1 text-xl font-semibold tabular-nums text-ink">{value}</p>
+    </div>
+  );
+}
+
+function Action({ label, onClick, disabled, primary }: { label: string; onClick: () => void; disabled: boolean; primary?: boolean }) {
+  return (
+    <button
+      type="button"
+      disabled={disabled}
+      onClick={onClick}
+      className={primary
+        ? "h-11 rounded-lg bg-deep px-4 text-sm font-semibold text-white disabled:opacity-50"
+        : "h-11 rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-ink disabled:opacity-50"}
+    >
+      {label}
+    </button>
+  );
+}
