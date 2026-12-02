@@ -157,8 +157,10 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
     const row = summarize(item.punches, now, item.day, today);
     if (!row.start || item.day > today) continue;
     const label = dayLabel(item.day);
-    if (row.late) late.push(`${label} was ${spoken(row.late)} after 8:00 AM`);
-    else if (isWeekday(item.day)) onTimeDays.push(label);
+    const startMinute = pacificMinutes(row.start.at);
+    if (row.late) late.push(`${label} started at ${clockTime(row.start.at)}, ${spoken(row.late)} after 8:00 AM`);
+    else if (isWeekday(item.day) && startMinute > START_MIN) late.push(`${label} started at ${clockTime(row.start.at)}`);
+    else if (isWeekday(item.day)) onTimeDays.push(`${label} started at ${row.start ? clockTime(row.start.at) : "8:00 AM"}`);
     const startMs = new Date(row.start.at).getTime();
     const firstMeal = row.lunchOut[0];
     const endMs = row.end ? new Date(row.end.at).getTime() : item.day === today ? now : null;
@@ -186,7 +188,7 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
   }
   const notes: { watch: boolean; title: string; detail: string }[] = [];
   if (late.length) notes.push({ watch: true, title: "You started late", detail: `Weekdays start at 8:00 AM. ${listed(late)}.` });
-  else if (onTimeDays.length) notes.push({ watch: false, title: "You started on time", detail: `Weekdays start at 8:00 AM. ${listed(onTimeDays.map((day) => `${day} was by 8:00 AM`))}.` });
+  else if (onTimeDays.length) notes.push({ watch: false, title: "You started on time", detail: `Weekdays start at 8:00 AM. ${listed(onTimeDays)}.` });
   if (lateMeal.length) notes.push({ watch: true, title: "Lunch started too late", detail: `Lunch has to begin before you have worked 5 hours. If you start at 8:00 AM, that means before 1:00 PM. ${listed(lateMeal)}.` });
   if (missedMeal.length) notes.push({ watch: true, title: "A long day had no lunch", detail: `A day longer than 6 hours needs a lunch, and that lunch has to start before 5 hours of work. ${listed(missedMeal)}.` });
   if (shortMeal.length) notes.push({ watch: true, title: "Lunch was shorter than 1 hour", detail: `The office lunch is 1 hour. ${listed(shortMeal)}.` });
@@ -634,7 +636,7 @@ export function TimeClock() {
           <p className="text-[11px] font-medium uppercase tracking-wide text-muted">
             {summary.status}
             {open && open.day !== data.today ? ` · ${dayLabel(open.day)} still open` : ""}
-            {summary.late ? ` · ${minutesLabel(summary.late)} late` : summary.start && isWeekday(active.day) ? " · On time" : ""}
+            {summary.late ? ` · ${minutesLabel(summary.late)} late` : summary.start && isWeekday(active.day) && pacificMinutes(summary.start.at) <= START_MIN ? " · On time" : summary.start && isWeekday(active.day) ? " · After 8:00 AM" : ""}
             {summary.early ? ` · left ${minutesLabel(summary.early)} early` : ""}
             {summary.overtime ? ` · ${minutesLabel(summary.overtime)} overtime` : ""}
           </p>
@@ -676,8 +678,7 @@ export function TimeClock() {
 
       {data.canPunch ? (
       <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
-        <h2 className="text-sm font-semibold text-ink">Your pattern</h2>
-        <p className="mt-1 text-sm text-muted">The last 14 days, in plain language.</p>
+        <h2 className="text-sm font-semibold text-ink">Insight</h2>
         <ul className="mt-3 grid gap-2">
           {punchInsights(mine, now, data.today).map((note) => (
             <li key={note.title} className="rounded-lg bg-paper px-3 py-3">
