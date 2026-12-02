@@ -114,6 +114,8 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
   const [city, setCity] = useState("");
   const [period, setPeriod] = useState("");
   const [tab, setTab] = useState<Tab>("Overview");
+  const [chartSpan, setChartSpan] = useState<"10" | "all">("10");
+  const [chartPage, setChartPage] = useState(0);
 
   function reload() {
     void listMarket()
@@ -180,6 +182,14 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
     cap: point.capRate,
     sales: point.salesSf,
   }));
+  const chartWindow = 40;
+  const chartPages = Math.max(1, Math.ceil(chartRows.length / chartWindow));
+  const chartIndex = Math.min(chartPage, chartPages - 1);
+  const chartEnd = chartRows.length - chartIndex * chartWindow;
+  const chartStart = Math.max(0, chartEnd - chartWindow);
+  const visibleCharts = chartSpan === "all" ? chartRows : chartRows.slice(chartStart, Math.max(chartStart, chartEnd));
+  const chartFrom = visibleCharts[0]?.label ?? "";
+  const chartTo = visibleCharts[visibleCharts.length - 1]?.label ?? "";
   const places = chosenPeriod ? placesFor(rows ?? [], chosenMarket, chosenSub, chosenPeriod.year, chosenPeriod.quarter) : [];
   const placeTitle = chosenCity || chosenSub || chosenMarket || "Industrial";
 
@@ -208,6 +218,8 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
               setMarket(value);
               setSubmarket("");
               setCity("");
+              setChartPage(0);
+              setChartSpan("10");
             }}
           />
           {submarkets.length > 0 ? (
@@ -237,6 +249,40 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             onChange={setPeriod}
           />
       </div>
+
+      {chartRows.length > chartWindow ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-muted">Graphs</span>
+          <button
+            type="button"
+            onClick={() => {
+              setChartSpan("10");
+              setChartPage(0);
+            }}
+            className={chartSpan === "10" ? "h-9 rounded-md bg-ink px-3 text-sm font-semibold text-white" : "h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink"}
+          >
+            Last 10 years
+          </button>
+          {chartSpan === "10" && chartStart > 0 ? (
+            <button type="button" onClick={() => setChartPage(chartIndex + 1)} className="h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink">
+              Earlier 10 years
+            </button>
+          ) : null}
+          {chartSpan === "10" && chartIndex > 0 ? (
+            <button type="button" onClick={() => setChartPage(chartIndex - 1)} className="h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink">
+              Newer 10 years
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setChartSpan("all")}
+            className={chartSpan === "all" ? "h-9 rounded-md bg-ink px-3 text-sm font-semibold text-white" : "h-9 rounded-md border border-line bg-surface px-3 text-sm font-semibold text-ink"}
+          >
+            All
+          </button>
+          {chartFrom ? <span className="text-sm text-muted">{chartFrom} – {chartTo}</span> : null}
+        </div>
+      ) : null}
 
       {error ? <p className="mt-4 text-sm text-red-deep">{error}</p> : null}
       {!chosenPeriod ? (
@@ -317,7 +363,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             current={chosenPeriod}
             priorQ={priorQ}
             priorY={priorY}
-            chartRows={chartRows}
+            chartRows={visibleCharts}
             qoqOf={qoqOf}
             yoyOf={yoyOf}
           />
@@ -333,23 +379,23 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           {tab === "Vacancy" ? (
             <>
-              <TimeChart title="Vacancy and availability" rows={chartRows} lines={[{ key: "vacancy", name: "Vacancy %", color: CRIMSON }, { key: "availability", name: "Availability %", color: TEAL }]} />
-              <TimeChart title="Leasing versus absorption" rows={chartRows} bars={[{ key: "leasing", name: "Leasing SF", color: TEAL }, { key: "absorption", name: "Absorption SF", color: CRIMSON }]} sf />
+              <TimeChart title="Vacancy and availability" rows={visibleCharts} lines={[{ key: "vacancy", name: "Vacancy %", color: CRIMSON }, { key: "availability", name: "Availability %", color: TEAL }]} />
+              <TimeChart title="Leasing versus absorption" rows={visibleCharts} bars={[{ key: "leasing", name: "Leasing SF", color: TEAL }, { key: "absorption", name: "Absorption SF", color: CRIMSON }]} sf />
             </>
           ) : null}
           {tab === "Rent" ? (
-            <TimeChart title="Asking and direct rent" rows={chartRows} lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} money />
+            <TimeChart title="Asking and direct rent" rows={visibleCharts} lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} money />
           ) : null}
           {tab === "Leasing" ? (
-            <TimeChart title="Leasing activity and net absorption" rows={chartRows} bars={[{ key: "leasing", name: "Leasing SF", color: TEAL }, { key: "absorption", name: "Net absorption", color: CRIMSON }]} sf />
+            <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} bars={[{ key: "leasing", name: "Leasing SF", color: TEAL }, { key: "absorption", name: "Net absorption", color: CRIMSON }]} sf />
           ) : null}
           {tab === "Construction" ? (
-            <TimeChart title="Under construction and completions" rows={chartRows} bars={[{ key: "completions", name: "Completions", color: SAND }]} lines={[{ key: "construction", name: "Under construction", color: CRIMSON }]} sf />
+            <TimeChart title="Under construction and completions" rows={visibleCharts} bars={[{ key: "completions", name: "Completions", color: SAND }]} lines={[{ key: "construction", name: "Under construction", color: CRIMSON }]} sf />
           ) : null}
           {tab === "Sales" ? (
             <>
-              <TimeChart title="Sale price and cap rate" rows={chartRows} lines={[{ key: "price", name: "Sale price / SF", color: TEAL }, { key: "cap", name: "Cap rate %", color: SAND }]} />
-              <TimeChart title="Sales activity" rows={chartRows} bars={[{ key: "sales", name: "Sales SF", color: CRIMSON }]} sf />
+              <TimeChart title="Sale price and cap rate" rows={visibleCharts} lines={[{ key: "price", name: "Sale price / SF", color: TEAL }, { key: "cap", name: "Cap rate %", color: SAND }]} />
+              <TimeChart title="Sales activity" rows={visibleCharts} bars={[{ key: "sales", name: "Sales SF", color: CRIMSON }]} sf />
             </>
           ) : null}
         </div>
@@ -696,7 +742,7 @@ function TimeChart({
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ left: 8, right: 8, top: 8 }}>
           <CartesianGrid stroke="#e5e5ea" vertical={false} />
-          <XAxis dataKey="label" tick={{ fontSize: 11, fill: "#6e6e73" }} axisLine={false} tickLine={false} />
+          <XAxis dataKey="label" interval={rows.length > 60 ? 7 : rows.length > 16 ? 3 : 0} tick={{ fontSize: 11, fill: "#6e6e73" }} axisLine={false} tickLine={false} />
           <YAxis
             tick={{ fontSize: 11, fill: "#6e6e73" }}
             axisLine={false}
