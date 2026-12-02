@@ -122,6 +122,24 @@ async function caller(userId: string): Promise<Member | null> {
   return rows[0] ? asMember(rows[0]) : null;
 }
 
+function flag(value: unknown) {
+  return value === true || value === "t" || value === "true" || value === 1;
+}
+
+/** Administrators, and staff who were given the Deals permission. */
+export async function canReviewDeals(
+  userId: string,
+  sql: Awaited<ReturnType<Awaited<typeof import("@/lib/db")>["getSql"]>>,
+) {
+  const rows = await sql<{ role: string; active: unknown; deals: unknown }>`
+    select role, active, deals from members where user_id = ${userId}
+  `;
+  const row = rows[0];
+  if (!row || !flag(row.active)) return false;
+  if (row.role === "admin") return true;
+  return row.role === "staff" && flag(row.deals);
+}
+
 async function requireOffice(userId: string, roles: Role[]): Promise<Member> {
   const me = await caller(userId);
   if (!me || !me.active || !roles.includes(me.role)) {
@@ -380,6 +398,9 @@ export const listSubmitted = createServerFn({ method: "GET" })
     await requireOffice(context.userId, ["admin", "staff"]);
     const { getSql } = await import("@/lib/db");
     const sql = await getSql();
+    if (!(await canReviewDeals(context.userId, sql))) {
+      throw new Error("The deals desk is not turned on for this login.");
+    }
     const rows = await sql<PacketRow>`
       select p.id, p.kind, p.status, p.answers, p.files, p.created_at, p.updated_at, p.submitted_at,
              m.name as agent_name, m.username, m.office
@@ -398,6 +419,9 @@ export const getSubmitted = createServerFn({ method: "POST" })
     await requireOffice(context.userId, ["admin", "staff"]);
     const { getSql } = await import("@/lib/db");
     const sql = await getSql();
+    if (!(await canReviewDeals(context.userId, sql))) {
+      throw new Error("The deals desk is not turned on for this login.");
+    }
     const rows = await sql<PacketRow>`
       select p.id, p.kind, p.status, p.answers, p.files, p.created_at, p.updated_at, p.submitted_at,
              m.name as agent_name, m.username, m.office

@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
+import { canReviewDeals } from "@/lib/desk/people";
 import type { Answers, Attachment, Kind, Packet, Status } from "@/lib/desk/types";
 
 const KINDS = new Set<Kind>(["lease", "sale", "consult", "additional"]);
@@ -320,7 +321,7 @@ export const fetchDeskFile = createServerFn({ method: "POST" })
         where f.id = ${data.id}
           and (
             f.user_id = ${context.userId}
-            or (me.active and me.role in ('staff', 'admin') and p.status = 'submitted')
+            or (${await canReviewDeals(context.userId, sql)} and me.active and me.role in ('staff', 'admin') and p.status = 'submitted')
             or exists (
               select 1 from assistant_links l
               where l.assistant_id = ${context.userId} and l.agent_id = f.user_id
