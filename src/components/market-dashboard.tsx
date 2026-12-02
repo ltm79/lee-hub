@@ -373,6 +373,9 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             <>
               <TimeChart title="Vacancy and availability" rows={visibleCharts} unit="percent" lines={[{ key: "vacancy", name: "Vacancy", color: CRIMSON }, { key: "availability", name: "Availability", color: TEAL }]} />
               <TimeChart title="Leasing versus absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
+              <div className="lg:col-span-2">
+                <VacancyAnalysis rows={rows ?? []} span={chartSpan} year={chosenPeriod.year} quarter={chosenPeriod.quarter} />
+              </div>
             </>
           ) : null}
           {tab === "Rent" ? (
@@ -643,7 +646,7 @@ function quarterStory(current: MarketPoint, priorQ: MarketPoint | null, priorY: 
   return lines;
 }
 
-function absorptionSeries(rows: MarketPoint[], span: "10" | "all") {
+function submarketSeries(rows: MarketPoint[], span: "10" | "all", field: "absorptionSf" | "vacancyRate") {
   const totals = rows.filter((row) => (SUBMARKETS as readonly string[]).includes(row.market) && !row.submarket && !row.city);
   const keys = [...new Set(totals.map((row) => row.year * 10 + row.quarter))].sort((a, b) => a - b);
   const windowed = span === "10" && keys.length > 40 ? keys.slice(-40) : keys;
@@ -653,14 +656,14 @@ function absorptionSeries(rows: MarketPoint[], span: "10" | "all") {
     const point: Record<string, string | number | null> = { label: periodLabel(year, quarter) };
     for (const name of SUBMARKETS) {
       const match = totals.find((row) => row.market === name && row.year === year && row.quarter === quarter);
-      point[name] = match?.absorptionSf ?? null;
+      point[name] = match?.[field] ?? null;
     }
     return point;
   });
 }
 
 function AbsorptionTrends({ rows, span }: { rows: MarketPoint[]; span: "10" | "all" }) {
-  const data = absorptionSeries(rows, span);
+  const data = submarketSeries(rows, span, "absorptionSf");
   const lines = SUBMARKETS.filter((name) => data.some((row) => typeof row[name] === "number")).map((name) => ({
     key: name,
     name,
@@ -668,6 +671,86 @@ function AbsorptionTrends({ rows, span }: { rows: MarketPoint[]; span: "10" | "a
   }));
   if (!lines.length) return null;
   return <TimeChart title="Net absorption by submarket" rows={data} unit="sf" lines={lines} />;
+}
+
+function pointLabel(value: number | null) {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const sign = value > 0 ? "+" : value < 0 ? "-" : "";
+  return `${sign}${Math.abs(value).toFixed(1)} pts`;
+}
+
+function VacancyAnalysis({ rows, span, year, quarter }: { rows: MarketPoint[]; span: "10" | "all"; year: number; quarter: number }) {
+  const data = submarketSeries(rows, span, "vacancyRate");
+  const lines = SUBMARKETS.filter((name) => data.some((row) => typeof row[name] === "number")).map((name) => ({
+    key: name,
+    name,
+    color: ABSORPTION_COLORS[name] ?? CRIMSON,
+  }));
+  const totals = rows.filter((row) => (SUBMARKETS as readonly string[]).includes(row.market) && !row.submarket && !row.city);
+  const ranked = SUBMARKETS.flatMap((name) => {
+    const current = totals.find((row) => row.market === name && row.year === year && row.quarter === quarter);
+    if (current?.vacancyRate == null) return [];
+    const yearAgo = totals.find((row) => row.market === name && row.year === year - 1 && row.quarter === quarter);
+    const history = totals
+      .filter((row) => row.market === name && row.vacancyRate != null && (row.year < year || (row.year === year && row.quarter <= quarter)))
+      .sort((a, b) => a.year - b.year || a.quarter - b.quarter);
+    const sample = span === "10" ? history.slice(-40) : history;
+    const average = sample.length ? sample.reduce((sum, row) => sum + (row.vacancyRate ?? 0), 0) / sample.length : null;
+    return [{
+      name,
+      vacancy: current.vacancyRate,
+      availability: current.availabilityRate,
+      yoy: yearAgo?.vacancyRate == null ? null : current.vacancyRate - yearAgo.vacancyRate,
+      average,
+      versusAverage: average == null ? null : current.vacancyRate - average,
+    }];
+  }).sort((a, b) => a.vacancy - b.vacancy);
+  if (!lines.length && !ranked.length) return null;
+  const tightest = ranked[0];
+  const loosest = ranked[ranked.length - 1];
+  const averageNote = span === "10" ? "10-year average" : "history average";
+  return (
+    <div className="grid gap-4">
+      {lines.length ? <TimeChart title="Vacancy rate by submarket" rows={data} unit="percent" lines={lines} /> : null}
+      {ranked.length ? (
+        <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
+          <h2 className="text-sm font-semibold text-ink">Vacancy in {periodLabel(year, quarter)}</h2>
+          {tightest && loosest && ranked.length > 1 ? (
+            <p className="mt-2 text-sm leading-6 text-ink-soft">
+              {tightest.name} is the tightest at {percent(tightest.vacancy)}
+              {tightest.versusAverage == null ? "" : `, ${pointLabel(tightest.versusAverage)} versus its ${averageNote}`}.
+              {" "}
+              {loosest.name} is the loosest at {percent(loosest.vacancy)}
+              {loosest.versusAverage == null ? "" : `, ${pointLabel(loosest.versusAverage)} versus its ${averageNote}`}.
+            </p>
+          ) : null}
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full min-w-[40rem] text-left text-sm">
+              <thead className="text-[11px] uppercase tracking-wide text-muted">
+                <tr>
+                  {["Submarket", "Vacancy", "Vs year ago", averageNote, "Vs average", "Availability gap"].map((label) => (
+                    <th key={label} className="px-3 py-2 font-medium">{label}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {ranked.map((row) => (
+                  <tr key={row.name} className="border-t border-line">
+                    <td className="px-3 py-2 font-medium text-ink">{row.name}</td>
+                    <td className="px-3 py-2 tabular-nums">{percent(row.vacancy)}</td>
+                    <td className={`px-3 py-2 tabular-nums ${row.yoy == null ? "text-muted" : row.yoy > 0.05 ? "text-deep" : row.yoy < -0.05 ? "text-teal" : "text-muted"}`}>{pointLabel(row.yoy)}</td>
+                    <td className="px-3 py-2 tabular-nums">{row.average == null ? "—" : percent(row.average)}</td>
+                    <td className={`px-3 py-2 tabular-nums ${row.versusAverage == null ? "text-muted" : row.versusAverage > 0.05 ? "text-deep" : row.versusAverage < -0.05 ? "text-teal" : "text-muted"}`}>{pointLabel(row.versusAverage)}</td>
+                    <td className="px-3 py-2 tabular-nums">{row.availability == null ? "—" : pointLabel(row.availability - row.vacancy)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+    </div>
+  );
 }
 
 function Places({ places }: { places: MarketPoint[] }) {
