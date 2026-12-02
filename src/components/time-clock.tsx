@@ -127,12 +127,24 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
 }
 
 function listed(items: string[]) {
-  if (items.length <= 5) return items.join(", ");
-  return `${items.slice(0, 5).join(", ")} and ${items.length - 5} more`;
+  if (items.length <= 4) return items.join(". ");
+  return `${items.slice(0, 4).join(". ")}. And ${items.length - 4} more days`;
+}
+
+function spoken(minutes: number) {
+  const rounded = Math.max(0, Math.round(minutes));
+  if (rounded < 1) return "less than a minute";
+  if (rounded === 1) return "1 minute";
+  if (rounded < 60) return `${rounded} minutes`;
+  const hours = Math.floor(rounded / 60);
+  const rest = rounded % 60;
+  const hourLabel = hours === 1 ? "1 hour" : `${hours} hours`;
+  return rest ? `${hourLabel} and ${rest === 1 ? "1 minute" : `${rest} minutes`}` : hourLabel;
 }
 
 function punchInsights(days: { day: string; punches: TimePunch[] }[], now: number, today: string) {
   const late: string[] = [];
+  const onTimeDays: string[] = [];
   const lateMeal: string[] = [];
   const missedMeal: string[] = [];
   const shortMeal: string[] = [];
@@ -141,50 +153,49 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
   const overtime: string[] = [];
   const longDay: string[] = [];
   const unfinished: string[] = [];
-  let onTime = 0;
   for (const item of days) {
     const row = summarize(item.punches, now, item.day, today);
     if (!row.start || item.day > today) continue;
     const label = dayLabel(item.day);
-    if (row.late) late.push(`${label} (${minutesLabel(row.late)})`);
-    else if (isWeekday(item.day)) onTime += 1;
+    if (row.late) late.push(`${label} was ${spoken(row.late)} after 8:00 AM`);
+    else if (isWeekday(item.day)) onTimeDays.push(label);
     const startMs = new Date(row.start.at).getTime();
     const firstMeal = row.lunchOut[0];
     const endMs = row.end ? new Date(row.end.at).getTime() : item.day === today ? now : null;
     const span = endMs == null ? null : endMs - startMs;
     if (firstMeal) {
-      if (new Date(firstMeal.at).getTime() - startMs >= 5 * 60 * 60 * 1000) lateMeal.push(label);
+      const waited = (new Date(firstMeal.at).getTime() - startMs) / 60000;
+      if (waited >= 5 * 60) lateMeal.push(`${label}: you started at ${clockTime(row.start.at)} and did not begin lunch until ${clockTime(firstMeal.at)}, which is ${spoken(waited)} later`);
     } else if (span != null && span > 6 * 60 * 60 * 1000) {
-      missedMeal.push(label);
+      missedMeal.push(`${label} ran ${spoken(span / 60000)} with no lunch`);
     }
     row.lunchOut.forEach((punch, index) => {
       const back = row.lunchIn[index];
       if (!back) {
-        if (item.day < today) unfinished.push(`${label} has a lunch out without a lunch in`);
+        if (item.day < today) unfinished.push(`${label}: lunch out at ${clockTime(punch.at)}, and no lunch in`);
         return;
       }
       const minutes = (new Date(back.at).getTime() - new Date(punch.at).getTime()) / 60000;
-      if (minutes >= 0 && minutes < 60) shortMeal.push(`${label} (${Math.round(minutes)}m)`);
+      if (minutes >= 0 && minutes < 60) shortMeal.push(`${label} was ${spoken(minutes)}, from ${clockTime(punch.at)} to ${clockTime(back.at)}`);
     });
-    if ((row.worked ?? 0) > 10 * 60 && row.lunchOut.length < 2) secondMeal.push(label);
-    if (row.early) early.push(label);
-    if (row.overtime > 0) overtime.push(`${label} (${minutesLabel(row.overtime)})`);
-    if ((row.worked ?? 0) > 12 * 60) longDay.push(label);
-    if (item.day < today && !row.end) unfinished.push(`${label} has no end punch`);
+    if ((row.worked ?? 0) > 10 * 60 && row.lunchOut.length < 2) secondMeal.push(`${label} was ${spoken(row.worked ?? 0)} with only one lunch`);
+    if (row.early) early.push(`${label} ended at ${row.end ? clockTime(row.end.at) : "—"}, ${spoken(row.early)} before 5:00 PM`);
+    if (row.overtime > 0) overtime.push(`${label} was ${spoken(row.overtime)} past an 8-hour day`);
+    if ((row.worked ?? 0) > 12 * 60) longDay.push(`${label} was ${spoken(row.worked ?? 0)}`);
+    if (item.day < today && !row.end) unfinished.push(`${label}: started at ${clockTime(row.start.at)} and never punched out`);
   }
-  const notes: { watch: boolean; text: string }[] = [];
-  if (late.length) notes.push({ watch: true, text: `Late start on ${listed(late)}. Weekdays are scheduled for 8:00 AM.` });
-  else if (onTime) notes.push({ watch: false, text: `On time at the start of ${onTime} weekday${onTime === 1 ? "" : "s"}.` });
-  if (lateMeal.length) notes.push({ watch: true, text: `The first meal started after 5 hours on ${listed(lateMeal)}. In California it generally has to begin before the end of the 5th hour.` });
-  if (missedMeal.length) notes.push({ watch: true, text: `No meal break on ${listed(missedMeal)}, and the day ran longer than 6 hours.` });
-  if (shortMeal.length) notes.push({ watch: true, text: `Lunch was shorter than 1 hour on ${listed(shortMeal)}.` });
-  if (secondMeal.length) notes.push({ watch: true, text: `No second meal on ${listed(secondMeal)}, and the day ran past 10 hours.` });
-  if (early.length) notes.push({ watch: true, text: `Left before 5:00 PM on ${listed(early)}.` });
-  if (overtime.length) notes.push({ watch: false, text: `Past 8 hours on ${listed(overtime)}.` });
-  if (longDay.length) notes.push({ watch: true, text: `Past 12 hours on ${listed(longDay)}.` });
-  if (unfinished.length) notes.push({ watch: true, text: listed(unfinished) + "." });
-  if (!notes.length) notes.push({ watch: false, text: "No shifts in the last 14 days yet." });
-  else if (!notes.some((note) => note.watch)) notes.push({ watch: false, text: "Meal breaks in this stretch started within the first 5 hours." });
+  const notes: { watch: boolean; title: string; detail: string }[] = [];
+  if (late.length) notes.push({ watch: true, title: "You started late", detail: `Weekdays start at 8:00 AM. ${listed(late)}.` });
+  else if (onTimeDays.length) notes.push({ watch: false, title: "You started on time", detail: `Weekdays start at 8:00 AM. ${listed(onTimeDays.map((day) => `${day} was by 8:00 AM`))}.` });
+  if (lateMeal.length) notes.push({ watch: true, title: "Lunch started too late", detail: `Lunch has to begin before you have worked 5 hours. If you start at 8:00 AM, that means before 1:00 PM. ${listed(lateMeal)}.` });
+  if (missedMeal.length) notes.push({ watch: true, title: "A long day had no lunch", detail: `A day longer than 6 hours needs a lunch, and that lunch has to start before 5 hours of work. ${listed(missedMeal)}.` });
+  if (shortMeal.length) notes.push({ watch: true, title: "Lunch was shorter than 1 hour", detail: `The office lunch is 1 hour. ${listed(shortMeal)}.` });
+  if (secondMeal.length) notes.push({ watch: true, title: "A very long day had only one lunch", detail: `After 10 hours, a second lunch is expected. ${listed(secondMeal)}.` });
+  if (early.length) notes.push({ watch: true, title: "You left before 5:00 PM", detail: `The weekday schedule ends at 5:00 PM. ${listed(early)}.` });
+  if (overtime.length) notes.push({ watch: false, title: "You worked past 8 hours", detail: listed(overtime) + "." });
+  if (longDay.length) notes.push({ watch: true, title: "A day went past 12 hours", detail: listed(longDay) + "." });
+  if (unfinished.length) notes.push({ watch: true, title: "A punch looks unfinished", detail: `Ask an operations manager to correct it if the time is wrong. ${listed(unfinished)}.` });
+  if (!notes.length) notes.push({ watch: false, title: "Nothing to review yet", detail: "Punches from the last 14 days will show up here." });
   return notes;
 }
 
@@ -193,8 +204,8 @@ function mealCue(start: string | undefined, lunchOut: number, now: number) {
   const startMs = new Date(start).getTime();
   const elapsed = now - startMs;
   const due = clockTime(new Date(startMs + 5 * 60 * 60 * 1000).toISOString());
-  if (elapsed >= 5 * 60 * 60 * 1000) return `The 5-hour point passed at ${due}. Start the meal break if you are still on the clock.`;
-  if (elapsed >= 4 * 60 * 60 * 1000) return `Start lunch before ${due} so the meal begins before 5 hours of work.`;
+  if (elapsed >= 5 * 60 * 60 * 1000) return `Lunch should have started by ${due}. That is 5 hours after you clocked in. Punch Lunch out now if you are still working. The lunch is 1 hour.`;
+  if (elapsed >= 4 * 60 * 60 * 1000) return `Punch Lunch out before ${due}. That is 5 hours after you started, which is the latest lunch can begin. The lunch is 1 hour.`;
   return "";
 }
 
@@ -666,10 +677,13 @@ export function TimeClock() {
       {data.canPunch ? (
       <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
         <h2 className="text-sm font-semibold text-ink">Your pattern</h2>
-        <p className="mt-1 text-sm text-muted">The last 14 days. The office lunch is 1 hour, and it still needs to start before the end of the 5th hour. This is a punch pattern, not a payroll decision.</p>
+        <p className="mt-1 text-sm text-muted">The last 14 days, in plain language.</p>
         <ul className="mt-3 grid gap-2">
           {punchInsights(mine, now, data.today).map((note) => (
-            <li key={note.text} className={`text-sm ${note.watch ? "text-deep" : "text-ink"}`}>{note.text}</li>
+            <li key={note.title} className="rounded-lg bg-paper px-3 py-3">
+              <p className={`text-sm font-semibold ${note.watch ? "text-deep" : "text-ink"}`}>{note.title}</p>
+              <p className="mt-1 text-sm text-ink-soft">{note.detail}</p>
+            </li>
           ))}
         </ul>
       </section>
