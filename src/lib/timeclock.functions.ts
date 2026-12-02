@@ -42,7 +42,11 @@ function addDays(day: string, count: number) {
 
 function stamp(value: unknown) {
   if (value instanceof Date) return value.toISOString();
-  return text(value);
+  if (typeof value === "string" && value.trim()) {
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime()) ? value : parsed.toISOString();
+  }
+  return "";
 }
 
 export type TimePunch = {
@@ -101,7 +105,21 @@ async function memberOf(userId: string) {
   };
 }
 
+async function ensureTable(db: Awaited<ReturnType<typeof getDb>>) {
+  await db`
+    create table if not exists time_punches (
+      id text primary key,
+      user_id text not null,
+      person_name text not null default '',
+      kind text not null,
+      punched_at timestamptz not null default now(),
+      note text not null default '',
+      created_at timestamptz not null default now()
+    )
+  `;
+}
 async function punchesFor(db: Awaited<ReturnType<typeof getDb>>, userId: string, from: string, to: string) {
+  await ensureTable(db);
   const rows = await db<PunchRow>`
     select id, user_id, person_name, kind, punched_at, note
     from time_punches
@@ -179,7 +197,7 @@ function todayWeekday(day: string) {
 export const punchClock = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
   .validator((data: { kind?: string }) => data)
-  .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
+  .handler(async ({ context, data }): Promise<{ ok: true; punch: TimePunch } | { ok: false; error: string }> => {
     const member = await memberOf(context.userId);
     if (!member?.canPunch) return { ok: false, error: "Only staff can punch the time clock." };
     const kind = kindOf(data?.kind);
@@ -203,9 +221,17 @@ export const punchClock = createServerFn({ method: "POST" })
       : last.kind === "lunch_out" ? kind === "lunch_in"
       : kind === "lunch_out" || kind === "end";
     if (!allowed) return { ok: false, error: "That punch does not follow the last one." };
-    await member.db`
-      insert into time_punches (id, user_id, person_name, kind, punched_at)
-      values (${crypto.randomUUID()}, ${context.userId}, ${member.name}, ${kind}, now())
-    `;
-    return { ok: true };
+    try {
+      await ensureTable(member.db);
+      const at = new Date().toISOString();
+      const id = crypto.randomUUID();
+      await member.db`
+        insert into time_punches (id, user_id, person_name, kind, punched_at)
+        values (${id}, ${context.userId}, ${member.name}, ${kind}, ${at})
+      `;
+      return { ok: true as const, punch: { id, userId: context.userId, name: member.name, kind, at, day: pacificDay(new Date(at)), note: "" } };
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "The punch could not be saved.";
+      return { ok: false, error: message };
+    }
   });

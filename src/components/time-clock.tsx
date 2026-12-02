@@ -214,7 +214,9 @@ function DayTable({ days, now, today }: { days: { day: string; punches: TimePunc
 export function TimeClock() {
   const [now, setNow] = useState(() => Date.now());
   const [data, setData] = useState<Awaited<ReturnType<typeof loadTimeclock>> | { ok: false; error: string } | null>(null);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
+  const [saved, setSaved] = useState<TimePunch[]>([]);
   const [busy, setBusy] = useState(false);
   const [userId, setUserId] = useState("");
   const [from, setFrom] = useState("");
@@ -232,6 +234,7 @@ export function TimeClock() {
       setUserId(result.reportUser);
       setFrom(result.from);
       setTo(result.to);
+      setSaved((current) => current.filter((punch) => !result.mine.some((row) => row.id === punch.id)));
     }
   }
 
@@ -244,27 +247,40 @@ export function TimeClock() {
   }, []);
 
   async function punch(kind: TimePunch["kind"]) {
+    if (!data?.ok) return;
     setBusy(true);
-    const result = await punchClock({ data: { kind } }).catch(() => ({ ok: false as const, error: "The punch could not be saved." }));
-    setBusy(false);
-    if (!result.ok) {
-      setError(result.error);
-      return;
+    setError("");
+    setNotice("Saving…");
+    try {
+      const result = await punchClock({ data: { kind } });
+      if (!result?.ok) {
+        setNotice("");
+        setError(result?.error || "The punch could not be saved.");
+        return;
+      }
+      setSaved((current) => [...current, result.punch]);
+      setNotice(`${LABELS[kind]} saved at ${clockTime(result.punch.at)}.`);
+      await reload();
+    } catch (error) {
+      setNotice("");
+      setError(error instanceof Error && error.message ? error.message : "The punch could not be saved.");
+    } finally {
+      setBusy(false);
     }
-    await reload();
   }
 
   if (!data) return <p className="text-sm text-muted">Loading the time clock…</p>;
   if (!data.ok) return <p className="text-sm text-deep">{error || data.error}</p>;
 
-  const mine = spanDays(addDays(data.today, -13), data.today, data.mine, data.today);
-  const todayPunches = data.mine.filter((punch) => punch.day === data.today);
-  const open = [...data.mine].reverse().find((punch) => {
-    const laterEnd = data.mine.some((item) => item.day === punch.day && item.kind === "end" && item.at > punch.at);
+  const punches = [...data.mine, ...saved.filter((punch) => !data.mine.some((row) => row.id === punch.id))];
+  const mine = spanDays(addDays(data.today, -13), data.today, punches, data.today);
+  const todayPunches = punches.filter((punch) => punch.day === data.today);
+  const open = [...punches].reverse().find((punch) => {
+    const laterEnd = punches.some((item) => item.day === punch.day && item.kind === "end" && item.at > punch.at);
     return punch.kind !== "end" && !laterEnd && (punch.kind === "start" || punch.kind === "lunch_out" || punch.kind === "lunch_in");
   });
   const active = open
-    ? { day: open.day, punches: data.mine.filter((punch) => punch.day === open.day) }
+    ? { day: open.day, punches: punches.filter((punch) => punch.day === open.day) }
     : { day: data.today, punches: todayPunches };
   const summary = summarize(active.punches, now, active.day, data.today);
   const last = active.punches[active.punches.length - 1];
@@ -304,11 +320,13 @@ export function TimeClock() {
             <ClockFact label="Worked" value={minutesLabel(summary.worked)} />
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
-            {canStart ? <Action label="Start shift" disabled={busy} onClick={() => punch("start")} primary /> : null}
-            {canLunch ? <Action label="Lunch out" disabled={busy} onClick={() => punch("lunch_out")} /> : null}
-            {canReturn ? <Action label="Lunch in" disabled={busy} onClick={() => punch("lunch_in")} primary /> : null}
-            {canEnd ? <Action label="End shift" disabled={busy} onClick={() => punch("end")} /> : null}
+            {canStart ? <Action label={busy ? "Saving…" : "Start shift"} disabled={busy} onClick={() => void punch("start")} primary /> : null}
+            {canLunch ? <Action label={busy ? "Saving…" : "Lunch out"} disabled={busy} onClick={() => void punch("lunch_out")} /> : null}
+            {canReturn ? <Action label={busy ? "Saving…" : "Lunch in"} disabled={busy} onClick={() => void punch("lunch_in")} primary /> : null}
+            {canEnd ? <Action label={busy ? "Saving…" : "End shift"} disabled={busy} onClick={() => void punch("end")} /> : null}
           </div>
+          {notice ? <p className="mt-3 text-sm font-medium text-ink">{notice}</p> : null}
+          {error ? <p className="mt-3 text-sm font-medium text-deep">{error}</p> : null}
           <ol className="mt-4 divide-y divide-line">
             {active.punches.length ? active.punches.map((punch) => (
               <li key={punch.id} className="flex items-center justify-between py-2 text-sm">
