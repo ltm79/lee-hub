@@ -70,37 +70,51 @@ function addDays(day: string, count: number) {
 }
 
 function summarize(punches: TimePunch[], now: number, day: string, today: string) {
+  const ordered = [...punches].sort((a, b) => a.at.localeCompare(b.at));
   const shifts: TimePunch[][] = [];
-  for (const punch of punches) {
+  for (const punch of ordered) {
     if (punch.kind === "start" || shifts.length === 0) shifts.push([punch]);
     else shifts[shifts.length - 1]?.push(punch);
   }
   let lunchMs = 0;
   let workedMs = 0;
+  let gapMs = 0;
+  let previousEnd = 0;
   let started = false;
+  const pieces: string[] = [];
   for (const shift of shifts) {
     const start = shift.find((punch) => punch.kind === "start");
     const end = [...shift].reverse().find((punch) => punch.kind === "end");
     const lunchOut = shift.filter((punch) => punch.kind === "lunch_out");
     const lunchIn = shift.filter((punch) => punch.kind === "lunch_in");
+    const startMs = start ? new Date(start.at).getTime() : 0;
+    const endMs = end ? new Date(end.at).getTime() : 0;
     let shiftLunch = 0;
     lunchOut.forEach((punch, index) => {
       const back = lunchIn[index];
-      if (back) shiftLunch += new Date(back.at).getTime() - new Date(punch.at).getTime();
+      if (!back) return;
+      const from = Math.max(new Date(punch.at).getTime(), startMs);
+      const to = Math.min(new Date(back.at).getTime(), endMs || now);
+      if (to > from) shiftLunch += to - from;
     });
     lunchMs += shiftLunch;
     if (!start) continue;
     started = true;
+    if (previousEnd && startMs > previousEnd) gapMs += startMs - previousEnd;
     const openLunch = lunchOut.length > lunchIn.length ? lunchOut[lunchOut.length - 1] : null;
-    const stop = end ? new Date(end.at).getTime() : openLunch ? new Date(openLunch.at).getTime() : now;
-    workedMs += Math.max(0, stop - new Date(start.at).getTime() - shiftLunch);
+    const stop = end ? endMs : openLunch ? new Date(openLunch.at).getTime() : now;
+    const shiftWorked = Math.max(0, stop - startMs - shiftLunch);
+    workedMs += shiftWorked;
+    if (end) previousEnd = endMs;
+    const lunchNote = shiftLunch ? `, minus ${minutesLabel(shiftLunch / 60000)} lunch` : "";
+    pieces.push(`${clockTime(start.at)}–${end ? clockTime(end.at) : "now"} is ${minutesLabel(shiftWorked / 60000)}${lunchNote}`);
   }
-  const start = punches.find((punch) => punch.kind === "start");
-  const end = [...punches].reverse().find((punch) => punch.kind === "end");
-  const lunchOut = punches.filter((punch) => punch.kind === "lunch_out");
-  const lunchIn = punches.filter((punch) => punch.kind === "lunch_in");
-  const last = punches[punches.length - 1];
-  const open = last != null && last.kind !== "end" && last.kind !== undefined;
+  const start = ordered.find((punch) => punch.kind === "start");
+  const end = [...ordered].reverse().find((punch) => punch.kind === "end");
+  const lunchOut = ordered.filter((punch) => punch.kind === "lunch_out");
+  const lunchIn = ordered.filter((punch) => punch.kind === "lunch_in");
+  const last = ordered[ordered.length - 1];
+  const open = last != null && last.kind !== "end";
   const worked = started ? workedMs / 60000 : null;
   const scheduled = isWeekday(day);
   const startMinute = start ? pacificMinutes(start.at) : null;
@@ -111,18 +125,26 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
   const absent = scheduled && !start && day < today;
   const waiting = scheduled && !start && day === today;
   const status = absent ? "Absent" : waiting ? "Not in yet" : !start ? "Weekend" : last?.kind === "lunch_out" ? "At lunch" : open ? "On shift" : "Shift ended";
+  let timing = "";
+  if (started) {
+    const bits = [pieces.join(". ")];
+    if (gapMs >= 60000) bits.push(`${minutesLabel(gapMs / 60000)} between clock-out and the next start is not counted`);
+    timing = `${bits.join(". ")}.`;
+  }
   return {
     start,
     end,
     lunchOut,
     lunchIn,
-    lunchMinutes: last?.kind === "lunch_out" ? (lunchMs + now - new Date(last.at).getTime()) / 60000 : lunchOut.length ? lunchMs / 60000 : null,
+    lunchMinutes: lunchOut.length ? (last?.kind === "lunch_out" ? (lunchMs + Math.max(0, now - new Date(last.at).getTime())) / 60000 : lunchMs / 60000) : null,
     worked,
     late,
     early,
     overtime,
     absent,
     status,
+    shifts: pieces.length,
+    timing,
   };
 }
 
@@ -642,19 +664,20 @@ export function TimeClock() {
             {summary.overtime ? ` · ${minutesLabel(summary.overtime)} overtime` : ""}
           </p>
           <div className="mt-4 grid gap-3 sm:grid-cols-5">
-            <ClockFact label="Start" value={summary.start ? clockTime(summary.start.at) : "—"} />
+            <ClockFact label={summary.shifts > 1 ? "First in" : "Start"} value={summary.start ? clockTime(summary.start.at) : "—"} />
             <ClockFact label="Lunch out" value={summary.lunchOut.length ? summary.lunchOut.map((punch) => clockTime(punch.at)).join(", ") : "—"} />
             <ClockFact label="Lunch in" value={summary.lunchIn.length ? summary.lunchIn.map((punch) => clockTime(punch.at)).join(", ") : "—"} />
-            <ClockFact label="End" value={summary.end ? clockTime(summary.end.at) : "—"} />
+            <ClockFact label={summary.shifts > 1 ? "Last out" : "End"} value={summary.end ? clockTime(summary.end.at) : "—"} />
             <ClockFact label="Worked" value={minutesLabel(summary.worked)} />
           </div>
+          {summary.timing ? <p className="mt-3 text-sm text-ink-soft">{summary.timing}</p> : null}
           <div className="mt-4 flex flex-wrap gap-2">
             {canStart ? <Action label={busy ? "Saving…" : "Start shift"} disabled={busy} onClick={() => void punch("start")} primary /> : null}
             {canLunch ? <Action label={busy ? "Saving…" : "Lunch out"} disabled={busy} onClick={() => lunchOuts.length ? setAskLunch(true) : void punch("lunch_out")} /> : null}
             {canReturn ? <Action label={busy ? "Saving…" : "Lunch in"} disabled={busy} onClick={() => void punch("lunch_in")} primary /> : null}
             {canEnd ? <Action label={busy ? "Saving…" : "End shift"} disabled={busy} onClick={() => void punch("end")} /> : null}
           </div>
-          {dayClosed && !shiftOpen ? <p className="mt-3 text-sm text-ink">You already clocked out for the day. Another shift cannot be started. Notify Karen or Lejo.</p> : null}
+          {dayClosed && !shiftOpen ? <p className="mt-3 text-sm text-ink">You already clocked out for the day. Another shift cannot be started.</p> : null}
           {askLunch ? (
             <div className="mt-3 rounded-lg border border-line bg-paper p-3">
               <p className="text-sm text-ink">You already punched lunch out at {lunchOuts.map((punch) => clockTime(punch.at)).join(" and ")}. Punch lunch out again only if you are leaving for another lunch.</p>

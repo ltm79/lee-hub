@@ -223,7 +223,7 @@ export const punchClock = createServerFn({ method: "POST" })
       : kind === "lunch_out" || kind === "end";
     if (!allowed) return { ok: false, error: "That punch does not follow the last one." };
     if (kind === "start" && recent.some((punch) => punch.day === today && punch.kind === "end")) {
-      return { ok: false, error: "You already clocked out for the day. Another shift cannot be started. Notify Karen or Lejo." };
+      return { ok: false, error: "You already clocked out for the day. Another shift cannot be started." };
     }
     if (kind === "lunch_out" && data?.confirm !== true && recent.some((punch) => punch.day === today && punch.kind === "lunch_out")) {
       return { ok: false, error: "Confirm that you meant to punch lunch out again." };
