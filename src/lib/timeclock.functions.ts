@@ -124,13 +124,11 @@ async function punchesFor(db: Awaited<ReturnType<typeof getDb>>, userId: string,
     select id, user_id, person_name, kind, punched_at, note
     from time_punches
     where user_id = ${userId}
-      and punched_at >= (${from}::date) at time zone 'America/Los_Angeles'
-      and punched_at < (${to}::date) at time zone 'America/Los_Angeles'
     order by punched_at
   `;
   return rows.flatMap((row) => {
     const punch = mapPunch(row);
-    return punch ? [punch] : [];
+    return punch && punch.day >= from && punch.day < to ? [punch] : [];
   });
 }
 
