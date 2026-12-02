@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { loadTimeclock, punchClock, type TimePunch } from "@/lib/timeclock.functions";
+import { useEffect, useState, type FormEvent } from "react";
+import { loadTimeclock, punchClock, adjustPunch, removePunch, addPunch, type TimePunch } from "@/lib/timeclock.functions";
 
 const ZONE = "America/Los_Angeles";
 
@@ -9,6 +9,112 @@ const LABELS: Record<TimePunch["kind"], string> = {
   lunch_in: "Lunch in",
   end: "End shift",
 };
+
+function pacificInput(value: string) {
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: ZONE,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).formatToParts(new Date(value));
+  const part = (type: string) => parts.find((item) => item.type === type)?.value ?? "";
+  return `${part("year")}-${part("month")}-${part("day")}T${part("hour")}:${part("minute")}`;
+}
+
+function PunchEditor({ userId, punches, onChanged }: { userId: string; punches: TimePunch[]; onChanged: () => Promise<void> }) {
+  const [times, setTimes] = useState<Record<string, string>>({});
+  const [kind, setKind] = useState<TimePunch["kind"]>("start");
+  const [at, setAt] = useState("");
+  const [busyId, setBusyId] = useState("");
+  const [message, setMessage] = useState("");
+  const ordered = [...punches].sort((a, b) => a.at.localeCompare(b.at));
+
+  async function save(id: string, value: string) {
+    setBusyId(id);
+    setMessage("");
+    const result = await adjustPunch({ data: { id, at: value } }).catch(() => ({ ok: false as const, error: "The punch could not be changed." }));
+    setBusyId("");
+    if (!result.ok) {
+      setMessage(result.error);
+      return;
+    }
+    setMessage("Punch updated.");
+    await onChanged();
+  }
+
+  async function remove(id: string) {
+    setBusyId(id);
+    setMessage("");
+    const result = await removePunch({ data: { id } }).catch(() => ({ ok: false as const, error: "The punch could not be removed." }));
+    setBusyId("");
+    if (!result.ok) {
+      setMessage(result.error);
+      return;
+    }
+    setMessage("Punch removed.");
+    await onChanged();
+  }
+
+  async function add(event: FormEvent) {
+    event.preventDefault();
+    setBusyId("add");
+    setMessage("");
+    const result = await addPunch({ data: { userId, kind, at } }).catch(() => ({ ok: false as const, error: "The punch could not be added." }));
+    setBusyId("");
+    if (!result.ok) {
+      setMessage(result.error);
+      return;
+    }
+    setAt("");
+    setMessage("Punch added.");
+    await onChanged();
+  }
+
+  return (
+    <div className="mt-4 border-t border-line pt-4">
+      <h3 className="text-sm font-semibold text-ink">Adjust punches</h3>
+      <p className="mt-1 text-sm text-muted">Change a time, remove a mistake, or add a punch the employee missed. Times are Pacific.</p>
+      {message ? <p className="mt-2 text-sm font-medium text-ink">{message}</p> : null}
+      <ul className="mt-3 grid gap-2">
+        {ordered.length ? ordered.map((punch) => {
+          const value = times[punch.id] ?? pacificInput(punch.at);
+          return (
+            <li key={punch.id} className="flex flex-wrap items-center gap-2">
+              <span className="w-28 text-sm text-ink-soft">{LABELS[punch.kind]}</span>
+              <input
+                type="datetime-local"
+                value={value}
+                onChange={(event) => setTimes((current) => ({ ...current, [punch.id]: event.target.value }))}
+                className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink"
+              />
+              <button type="button" disabled={busyId === punch.id} onClick={() => void save(punch.id, value)} className="h-10 rounded-lg bg-ink px-3 text-sm font-semibold text-white disabled:opacity-60">Save</button>
+              <button type="button" disabled={busyId === punch.id} onClick={() => void remove(punch.id)} className="h-10 rounded-lg border border-line px-3 text-sm font-semibold text-deep disabled:opacity-60">Remove</button>
+            </li>
+          );
+        }) : <li className="text-sm text-muted">No punches in this report.</li>}
+      </ul>
+      <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(event) => void add(event)}>
+        <label className="grid gap-1 text-[11px] font-medium text-muted">
+          Missing punch
+          <select value={kind} onChange={(event) => setKind(event.target.value as TimePunch["kind"])} className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink">
+            <option value="start">Start shift</option>
+            <option value="lunch_out">Lunch out</option>
+            <option value="lunch_in">Lunch in</option>
+            <option value="end">End shift</option>
+          </select>
+        </label>
+        <label className="grid gap-1 text-[11px] font-medium text-muted">
+          Time
+          <input type="datetime-local" value={at} onChange={(event) => setAt(event.target.value)} required className="h-10 rounded-lg border border-line bg-surface px-3 text-sm text-ink" />
+        </label>
+        <button type="submit" disabled={busyId === "add" || !userId} className="h-10 rounded-lg bg-deep px-3 text-sm font-semibold text-white disabled:opacity-60">Add punch</button>
+      </form>
+    </div>
+  );
+}
 
 function clockTime(value: string) {
   return new Date(value).toLocaleTimeString("en-US", { timeZone: ZONE, hour: "numeric", minute: "2-digit" });
@@ -218,6 +324,7 @@ export function TimeClock() {
   const [error, setError] = useState("");
   const [saved, setSaved] = useState<TimePunch[]>([]);
   const [busy, setBusy] = useState(false);
+  const [askLunch, setAskLunch] = useState(false);
   const [running, setRunning] = useState(false);
   const [userId, setUserId] = useState("");
   const [from, setFrom] = useState("");
@@ -247,13 +354,14 @@ export function TimeClock() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  async function punch(kind: TimePunch["kind"]) {
+  async function punch(kind: TimePunch["kind"], confirm = false) {
     if (!data?.ok) return;
     setBusy(true);
+    setAskLunch(false);
     setError("");
     setNotice("Saving…");
     try {
-      const result = await punchClock({ data: { kind } });
+      const result = await punchClock({ data: { kind, confirm } });
       if (!result?.ok) {
         setNotice("");
         setError(result?.error || "The punch could not be saved.");
@@ -297,6 +405,7 @@ export function TimeClock() {
   const canEnd = data.canPunch && shiftOpen && last.kind !== "lunch_out";
   const canReturn = data.canPunch && last?.kind === "lunch_out";
   const canStart = data.canPunch && !shiftOpen;
+  const lunchOuts = punches.filter((punch) => punch.day === data.today && punch.kind === "lunch_out");
 
   return (
     <div className="grid gap-4">
@@ -329,11 +438,19 @@ export function TimeClock() {
           </div>
           <div className="mt-4 flex flex-wrap gap-2">
             {canStart ? <Action label={busy ? "Saving…" : "Start shift"} disabled={busy} onClick={() => void punch("start")} primary /> : null}
-            {canLunch ? <Action label={busy ? "Saving…" : "Lunch out"} disabled={busy} onClick={() => void punch("lunch_out")} /> : null}
+            {canLunch ? <Action label={busy ? "Saving…" : "Lunch out"} disabled={busy} onClick={() => lunchOuts.length ? setAskLunch(true) : void punch("lunch_out")} /> : null}
             {canReturn ? <Action label={busy ? "Saving…" : "Lunch in"} disabled={busy} onClick={() => void punch("lunch_in")} primary /> : null}
             {canEnd ? <Action label={busy ? "Saving…" : "End shift"} disabled={busy} onClick={() => void punch("end")} /> : null}
           </div>
-          {notice ? <p className="mt-3 text-sm font-medium text-ink">{notice}</p> : null}
+          {askLunch ? (
+            <div className="mt-3 rounded-lg border border-line bg-paper p-3">
+              <p className="text-sm text-ink">You already punched lunch out at {lunchOuts.map((punch) => clockTime(punch.at)).join(" and ")}. Punch lunch out again only if you are leaving for another lunch.</p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <button type="button" disabled={busy} onClick={() => void punch("lunch_out", true)} className="h-10 rounded-lg bg-deep px-3 text-sm font-semibold text-white disabled:opacity-60">Yes, lunch out again</button>
+                <button type="button" disabled={busy} onClick={() => setAskLunch(false)} className="h-10 rounded-lg border border-line px-3 text-sm font-semibold text-ink">No, that was a mistake</button>
+              </div>
+            </div>
+          ) : null}
           {error ? <p className="mt-3 text-sm font-medium text-deep">{error}</p> : null}
           <ol className="mt-4 divide-y divide-line">
             {active.punches.length ? active.punches.map((punch) => (
@@ -406,6 +523,7 @@ export function TimeClock() {
                 </div>
               </div>
             ))}
+            <PunchEditor userId={userId} punches={data.report} onChanged={async () => { await reload(); }} />
           </div>
         </section>
       ) : null}

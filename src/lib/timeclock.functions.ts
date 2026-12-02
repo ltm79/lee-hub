@@ -194,7 +194,7 @@ function todayWeekday(day: string) {
 
 export const punchClock = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((data: { kind?: string }) => data)
+  .validator((data: { kind?: string; confirm?: boolean }) => data)
   .handler(async ({ context, data }): Promise<{ ok: true; punch: TimePunch } | { ok: false; error: string }> => {
     const member = await memberOf(context.userId);
     if (!member?.canPunch) return { ok: false, error: "Only staff can punch the time clock." };
@@ -219,6 +219,9 @@ export const punchClock = createServerFn({ method: "POST" })
       : last.kind === "lunch_out" ? kind === "lunch_in"
       : kind === "lunch_out" || kind === "end";
     if (!allowed) return { ok: false, error: "That punch does not follow the last one." };
+    if (kind === "lunch_out" && data?.confirm !== true && recent.some((punch) => punch.day === today && punch.kind === "lunch_out")) {
+      return { ok: false, error: "Confirm that you meant to punch lunch out again." };
+    }
     try {
       await ensureTable(member.db);
       const at = new Date().toISOString();
@@ -233,3 +236,100 @@ export const punchClock = createServerFn({ method: "POST" })
       return { ok: false, error: message };
     }
   });
+
+function pacificInstant(value: string) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value.trim());
+  if (!match) return "";
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const date = Number(match[3]);
+  const hour = Number(match[4]);
+  const minute = Number(match[5]);
+  if (month < 1 || month > 12 || date < 1 || date > 31 || hour > 23 || minute > 59) return "";
+  let utc = Date.UTC(year, month - 1, date, hour, minute);
+  const format = new Intl.DateTimeFormat("en-US", {
+    timeZone: ZONE,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  for (let pass = 0; pass < 3; pass += 1) {
+    const parts: Record<string, string> = {};
+    for (const part of format.formatToParts(new Date(utc))) parts[part.type] = part.value;
+    const shown = Date.UTC(Number(parts.year), Number(parts.month) - 1, Number(parts.day), Number(parts.hour), Number(parts.minute));
+    const want = Date.UTC(year, month - 1, date, hour, minute);
+    if (shown === want) break;
+    utc += want - shown;
+  }
+  return new Date(utc).toISOString();
+}
+
+async function staffName(db: Awaited<ReturnType<typeof getDb>>, userId: string) {
+  const rows = await db<{ name: string }>`
+    select u.name
+    from members m
+    join "user" u on u.id = m.user_id
+    where m.user_id = ${userId} and m.active = true and m.role = 'staff'
+  `;
+  return rows[0]?.name ?? "";
+}
+
+export const adjustPunch = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { id?: string; at?: string }) => data)
+  .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const member = await memberOf(context.userId);
+    if (!member?.canReport) return { ok: false, error: "An operations manager adjusts punches." };
+    const id = text(data?.id).slice(0, 80);
+    const at = pacificInstant(text(data?.at));
+    if (!id || !at) return { ok: false, error: "Choose the punch and a time." };
+    if (new Date(at).getTime() > Date.now() + 5 * 60_000) return { ok: false, error: "A punch cannot be in the future." };
+    const note = `Adjusted by ${member.name}`.slice(0, 160);
+    const updated = await member.db<{ id: string }>`
+      update time_punches
+      set punched_at = ${at}, note = ${note}
+      where id = ${id}
+      returning id
+    `;
+    if (!updated[0]) return { ok: false, error: "That punch was not found." };
+    return { ok: true };
+  });
+
+export const removePunch = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { id?: string }) => data)
+  .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const member = await memberOf(context.userId);
+    if (!member?.canReport) return { ok: false, error: "An operations manager adjusts punches." };
+    const id = text(data?.id).slice(0, 80);
+    if (!id) return { ok: false, error: "Choose the punch to remove." };
+    const removed = await member.db<{ id: string }>`
+      delete from time_punches where id = ${id} returning id
+    `;
+    if (!removed[0]) return { ok: false, error: "That punch was not found." };
+    return { ok: true };
+  });
+
+export const addPunch = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { userId?: string; kind?: string; at?: string }) => data)
+  .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const member = await memberOf(context.userId);
+    if (!member?.canReport) return { ok: false, error: "An operations manager adjusts punches." };
+    const userId = text(data?.userId).slice(0, 80);
+    const kind = kindOf(data?.kind);
+    const at = pacificInstant(text(data?.at));
+    const name = userId ? await staffName(member.db, userId) : "";
+    if (!name || !kind || !at) return { ok: false, error: "Choose the employee, the punch, and a time." };
+    if (new Date(at).getTime() > Date.now() + 5 * 60_000) return { ok: false, error: "A punch cannot be in the future." };
+    await ensureTable(member.db);
+    await member.db`
+      insert into time_punches (id, user_id, person_name, kind, punched_at, note)
+      values (${crypto.randomUUID()}, ${userId}, ${name}, ${kind}, ${at}, ${`Added by ${member.name}`.slice(0, 160)})
+    `;
+    return { ok: true };
+  });
+
