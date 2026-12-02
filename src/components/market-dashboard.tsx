@@ -4,6 +4,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceLine,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -93,10 +94,20 @@ function Kpi({
   );
 }
 
-function ChartCard({ title, children }: { title: string; children: ReactNode }) {
+function ChartCard({ title, legend, children }: { title: string; legend: { name: string; color: string }[]; children: ReactNode }) {
   return (
     <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
-      <h2 className="text-sm font-semibold text-ink">{title}</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold text-ink">{title}</h2>
+        <div className="flex flex-wrap gap-3">
+          {legend.map((item) => (
+            <span key={item.name} className="inline-flex items-center gap-1.5 text-[11px] text-muted">
+              <span className="size-2 rounded-full" style={{ background: item.color }} />
+              {item.name}
+            </span>
+          ))}
+        </div>
+      </div>
       <div className="mt-3 h-64">{children}</div>
     </section>
   );
@@ -358,23 +369,23 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           {tab === "Vacancy" ? (
             <>
-              <TimeChart title="Vacancy and availability" rows={visibleCharts} lines={[{ key: "vacancy", name: "Vacancy %", color: CRIMSON }, { key: "availability", name: "Availability %", color: TEAL }]} />
-              <TimeChart title="Leasing versus absorption" rows={visibleCharts} bars={[{ key: "leasing", name: "Leasing SF", color: TEAL }, { key: "absorption", name: "Absorption SF", color: CRIMSON }]} sf />
+              <TimeChart title="Vacancy and availability" rows={visibleCharts} unit="percent" lines={[{ key: "vacancy", name: "Vacancy", color: CRIMSON }, { key: "availability", name: "Availability", color: TEAL }]} />
+              <TimeChart title="Leasing versus absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
             </>
           ) : null}
           {tab === "Rent" ? (
-            <TimeChart title="Asking and direct rent" rows={visibleCharts} lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} money />
+            <TimeChart title="Asking and direct rent" rows={visibleCharts} unit="money" lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} />
           ) : null}
           {tab === "Leasing" ? (
-            <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} bars={[{ key: "leasing", name: "Leasing SF", color: TEAL }, { key: "absorption", name: "Net absorption", color: CRIMSON }]} sf />
+            <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
           ) : null}
           {tab === "Construction" ? (
-            <TimeChart title="Under construction and completions" rows={visibleCharts} bars={[{ key: "completions", name: "Completions", color: SAND }]} lines={[{ key: "construction", name: "Under construction", color: CRIMSON }]} sf />
+            <TimeChart title="Under construction and completions" rows={visibleCharts} unit="sf" bars={[{ key: "completions", name: "Completions", color: SAND }]} lines={[{ key: "construction", name: "Under construction", color: CRIMSON }]} />
           ) : null}
           {tab === "Sales" ? (
             <>
-              <TimeChart title="Sale price and cap rate" rows={visibleCharts} lines={[{ key: "price", name: "Sale price / SF", color: TEAL }, { key: "cap", name: "Cap rate %", color: SAND }]} />
-              <TimeChart title="Sales activity" rows={visibleCharts} bars={[{ key: "sales", name: "Sales SF", color: CRIMSON }]} sf />
+              <TimeChart title="Sale price and cap rate" rows={visibleCharts} unit="money" right="percent" lines={[{ key: "price", name: "Sale price / SF", color: TEAL }, { key: "cap", name: "Cap rate", color: SAND, axis: "right" }]} />
+              <TimeChart title="Sales activity" rows={visibleCharts} unit="sf" bars={[{ key: "sales", name: "Sales SF", color: CRIMSON }]} />
             </>
           ) : null}
         </div>
@@ -503,8 +514,9 @@ function Overview({
         <TimeChart
           title="Vacancy vs availability"
           rows={chartRows}
-          bars={[{ key: "vacancy", name: "Vacancy %", color: CRIMSON }]}
-          lines={[{ key: "availability", name: "Availability %", color: TEAL }]}
+          unit="percent"
+          bars={[{ key: "vacancy", name: "Vacancy", color: CRIMSON }]}
+          lines={[{ key: "availability", name: "Availability", color: TEAL }]}
         />
         <section className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
           <h2 className="px-4 pt-4 text-sm font-semibold text-ink">Historic comparison</h2>
@@ -661,7 +673,7 @@ function Places({ places }: { places: MarketPoint[] }) {
   const chart = places.slice(0, 12).map((place) => ({ name: placeName(place), vacancy: place.vacancyRate ?? 0 }));
   return (
     <div className="mt-4 grid gap-4">
-      <ChartCard title="Vacancy by place">
+      <ChartCard title="Vacancy by place" legend={[{ name: "Vacancy", color: CRIMSON }]}>
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={chart} layout="vertical" margin={{ left: 16, right: 8 }}>
             <CartesianGrid stroke="#e5e5ea" horizontal={false} />
@@ -701,40 +713,71 @@ function Places({ places }: { places: MarketPoint[] }) {
   );
 }
 
+function yearTick(value: string, total: number) {
+  const match = /^Q1 (\d{4})$/.exec(value);
+  if (!match?.[1]) return "";
+  const year = Number(match[1]);
+  if (total > 60 && year % 2 !== 0) return "";
+  return String(year);
+}
+
+function tipValue(key: string, value: unknown) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "—";
+  if (key === "vacancy" || key === "availability" || key === "cap") return percent(value);
+  if (key === "price") return price(value);
+  if (key === "rent" || key === "direct") return rent(value);
+  return compactSf(value);
+}
+
+function axisOf(unit: "percent" | "sf" | "money") {
+  if (unit === "percent") return (value: number) => `${value}%`;
+  if (unit === "money") return (value: number) => `$${value}`;
+  return axis;
+}
+
+function endDot(color: string, count: number) {
+  return function Dot(props: { index?: number; cx?: number; cy?: number }) {
+    if (props.index !== count - 1 || props.cx == null || props.cy == null) return <g />;
+    return <circle cx={props.cx} cy={props.cy} r={4} fill={color} stroke="#fff" strokeWidth={2} />;
+  };
+}
+
 function TimeChart({
   title,
   rows,
   bars = [],
   lines = [],
-  sf = false,
-  money = false,
+  unit = "percent",
+  right,
 }: {
   title: string;
   rows: Record<string, string | number | null>[];
-  bars?: { key: string; name: string; color: string }[];
-  lines?: { key: string; name: string; color: string }[];
-  sf?: boolean;
-  money?: boolean;
+  bars?: { key: string; name: string; color: string; axis?: "left" | "right" }[];
+  lines?: { key: string; name: string; color: string; axis?: "left" | "right" }[];
+  unit?: "percent" | "sf" | "money";
+  right?: "percent" | "sf" | "money";
 }) {
+  const legend = [...bars, ...lines].map((item) => ({ name: item.name, color: item.color }));
   return (
-    <ChartCard title={title}>
+    <ChartCard title={title} legend={legend}>
       <ResponsiveContainer width="100%" height="100%">
-        <ComposedChart data={rows} margin={{ left: 8, right: 8, top: 8 }}>
+        <ComposedChart data={rows} margin={{ left: 4, right: right ? 4 : 8, top: 8 }}>
           <CartesianGrid stroke="#e5e5ea" vertical={false} />
-          <XAxis dataKey="label" interval={rows.length > 60 ? 7 : rows.length > 16 ? 3 : 0} tick={{ fontSize: 11, fill: "#6e6e73" }} axisLine={false} tickLine={false} />
-          <YAxis
-            tick={{ fontSize: 11, fill: "#6e6e73" }}
-            axisLine={false}
-            tickLine={false}
-            tickFormatter={sf ? axis : money ? (value) => `$${value}` : undefined}
-            width={56}
+          <XAxis dataKey="label" interval={0} tickFormatter={(value) => yearTick(String(value), rows.length)} tick={{ fontSize: 11, fill: "#6e6e73" }} axisLine={false} tickLine={false} />
+          <YAxis yAxisId="left" tick={{ fontSize: 11, fill: "#6e6e73" }} axisLine={false} tickLine={false} tickFormatter={axisOf(unit)} width={56} />
+          {right ? (
+            <YAxis yAxisId="right" orientation="right" tick={{ fontSize: 11, fill: "#6e6e73" }} axisLine={false} tickLine={false} tickFormatter={axisOf(right)} width={48} />
+          ) : null}
+          {unit === "sf" ? <ReferenceLine yAxisId="left" y={0} stroke="#d2d2d7" /> : null}
+          <Tooltip
+            labelFormatter={(label) => String(label)}
+            formatter={(value, name, item) => [tipValue(String(item?.dataKey ?? ""), value), name]}
           />
-          <Tooltip formatter={(value) => (sf && typeof value === "number" ? compactSf(value) : money && typeof value === "number" ? rent(value) : value)} />
           {bars.map((bar) => (
-            <Bar key={bar.key} dataKey={bar.key} name={bar.name} fill={bar.color} radius={[4, 4, 0, 0]} />
+            <Bar key={bar.key} yAxisId={bar.axis ?? "left"} dataKey={bar.key} name={bar.name} fill={bar.color} radius={[3, 3, 0, 0]} maxBarSize={18} />
           ))}
           {lines.map((line) => (
-            <Line key={line.key} dataKey={line.key} name={line.name} stroke={line.color} strokeWidth={2} dot={{ r: 3 }} />
+            <Line key={line.key} yAxisId={line.axis ?? "left"} dataKey={line.key} name={line.name} stroke={line.color} strokeWidth={2} dot={endDot(line.color, rows.length)} activeDot={{ r: 4 }} />
           ))}
         </ComposedChart>
       </ResponsiveContainer>
