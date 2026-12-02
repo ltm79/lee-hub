@@ -258,6 +258,93 @@ function spanDays(from: string, to: string, punches: TimePunch[], today: string)
   return days.reverse();
 }
 
+function pdfText(value: string) {
+  return value.replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function exportTimePdf(name: string, from: string, to: string, punches: TimePunch[], today: string) {
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ink = rgb(0.12, 0.12, 0.13);
+  const muted = rgb(0.38, 0.38, 0.42);
+  const crimson = rgb(0.59, 0, 0.18);
+  const white = rgb(1, 1, 1);
+  const days = spanDays(from, to, punches, today).slice().reverse();
+  const totals = tally(days, Date.now(), today);
+  let page = doc.addPage([612, 792]);
+  const banner = () => {
+    page.drawRectangle({ x: 0, y: 742, width: 612, height: 50, color: crimson });
+    page.drawText("LEE & ASSOCIATES", { x: 48, y: 764, size: 11, font: bold, color: white });
+    page.drawText("Lee Hub  ·  Time clock", { x: 48, y: 750, size: 9, font, color: white });
+  };
+  banner();
+  let y = 710;
+  const nextPage = () => {
+    page = doc.addPage([612, 792]);
+    banner();
+    y = 710;
+  };
+  page.drawText(pdfText(name).slice(0, 48) || "Staff", { x: 48, y, size: 20, font: bold, color: ink });
+  y -= 18;
+  page.drawText(pdfText(`${dayLabel(from)} through ${dayLabel(to)}  ·  Weekdays, 8:00 AM to 5:00 PM Pacific`), { x: 48, y, size: 10, font, color: muted });
+  y -= 26;
+  const facts = [
+    `Worked ${minutesLabel(totals.worked)}`,
+    totals.lateDays ? `Late ${totals.lateDays} ${totals.lateDays === 1 ? "day" : "days"}, ${minutesLabel(totals.late)}` : "Late none",
+    totals.overtime ? `Overtime ${minutesLabel(totals.overtime)}` : "Overtime none",
+    totals.absent ? `Absent ${totals.absent}` : "Absent none",
+  ];
+  page.drawText(facts.join("    "), { x: 48, y, size: 10, font: bold, color: ink });
+  y -= 26;
+  const cols = [48, 150, 220, 290, 360, 440, 510];
+  const heads = ["Day", "In", "Lunch", "Out", "Late", "Overtime", "Worked"];
+  const headerRow = () => {
+    heads.forEach((label, index) => page.drawText(label.toUpperCase(), { x: cols[index], y, size: 8, font: bold, color: muted }));
+    y -= 8;
+    page.drawLine({ start: { x: 48, y }, end: { x: 564, y }, thickness: 0.5, color: rgb(0.85, 0.85, 0.87) });
+    y -= 16;
+  };
+  headerRow();
+  const now = Date.now();
+  for (const item of days) {
+    if (y < 72) {
+      nextPage();
+      headerRow();
+    }
+    const row = summarize(item.punches, now, item.day, today);
+    const cells = [
+      dayLabel(item.day),
+      row.start ? clockTime(row.start.at) : row.absent ? "Absent" : "—",
+      minutesLabel(row.lunchMinutes),
+      row.end ? clockTime(row.end.at) : "—",
+      row.late ? minutesLabel(row.late) : "—",
+      row.overtime ? minutesLabel(row.overtime) : "—",
+      minutesLabel(row.worked),
+    ];
+    cells.forEach((cell, index) => page.drawText(pdfText(cell).slice(0, 18), { x: cols[index], y, size: 10, font, color: ink }));
+    y -= 18;
+  }
+  if (y < 64) nextPage();
+  page.drawText("Late is a weekday start after 8:00 AM. Overtime is time past 8 hours, or any weekend shift.", {
+    x: 48,
+    y: 48,
+    size: 8,
+    font,
+    color: muted,
+  });
+  const bytes = await doc.save();
+  const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const who = pdfText(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "staff";
+  link.href = url;
+  link.download = `time-clock-${who}-${from}.pdf`;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 function tally(days: { day: string; punches: TimePunch[] }[], now: number, today: string) {
   return days.reduce(
     (sum, item) => {
@@ -326,6 +413,7 @@ export function TimeClock() {
   const [busy, setBusy] = useState(false);
   const [askLunch, setAskLunch] = useState(false);
   const [running, setRunning] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [userId, setUserId] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -512,6 +600,21 @@ export function TimeClock() {
             <button type="submit" disabled={running} className="inline-flex h-10 items-center gap-2 rounded-lg bg-ink px-4 text-sm font-semibold text-white disabled:opacity-60">
               {running ? <Spinner light /> : null}
               {running ? "Running…" : "Run report"}
+            </button>
+            <button
+              type="button"
+              disabled={exporting || !userId}
+              onClick={() => {
+                const person = data.staff.find((item) => item.userId === userId);
+                setExporting(true);
+                void exportTimePdf(person?.name ?? "Staff", data.from, data.to, data.report, data.today)
+                  .catch(() => setError("The PDF could not be created."))
+                  .finally(() => setExporting(false));
+              }}
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-ink disabled:opacity-60"
+            >
+              {exporting ? <Spinner /> : null}
+              {exporting ? "Creating…" : "Export PDF"}
             </button>
           </form>
           <div className="mt-4 grid gap-4">
