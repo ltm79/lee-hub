@@ -112,8 +112,8 @@ async function memberOf(userId: string) {
     role,
     name: row.name,
     email: row.email,
-    canRequest: role === "staff" || role === "operations" || role === "admin",
-    canReview: manager || role === "admin",
+    canRequest: role === "staff" || role === "operations",
+    canReview: manager,
   };
 }
 
@@ -149,14 +149,7 @@ async function reviewers(db: Awaited<ReturnType<typeof getDb>>, exceptId: string
       and (m.role = 'operations' or (m.role = 'staff' and m.operations = true))
   `;
   const emails = oms.map((row) => row.email.trim()).filter(Boolean);
-  if (emails.length > 0) return [...new Set(emails)];
-  const admins = await db<{ email: string }>`
-    select u.email
-    from members m
-    join "user" u on u.id = m.user_id
-    where m.active = true and m.role = 'admin' and m.user_id <> ${exceptId} and u.email <> ''
-  `;
-  return [...new Set(admins.map((row) => row.email.trim()).filter(Boolean))];
+  return [...new Set(emails)];
 }
 
 export const loadCalendar = createServerFn({ method: "GET" })
