@@ -526,28 +526,24 @@ export const createLogin = createServerFn({ method: "POST" })
     const existing = await db<{ id: string }>`
       select id from "user" where lower(email) = ${email}
     `;
-    let userId = existing[0]?.id;
-    if (!userId) {
-      userId = crypto.randomUUID();
-      try {
-        await db`
-          insert into "user" (
-            "id", "name", "email", "emailVerified", "createdAt", "updatedAt"
-          ) values (
-            ${userId}, ${name}, ${email}, true, now(), now()
-          )
-        `;
-      } catch (error) {
-        const message = error instanceof Error ? error.message : "";
-        if (message.toLowerCase().includes("unique") || message.includes("duplicate")) {
-          return { ok: false, error: "That email already has a login." };
-        }
-        throw error;
-      }
-    } else {
+    if (existing[0]) {
+      return { ok: false, error: "That email already has a login. If it is inactive, turn that one back on instead of creating another." };
+    }
+    const userId = crypto.randomUUID();
+    try {
       await db`
-        update "user" set name = ${name}, "updatedAt" = now() where id = ${userId}
+        insert into "user" (
+          "id", "name", "email", "emailVerified", "createdAt", "updatedAt"
+        ) values (
+          ${userId}, ${name}, ${email}, true, now(), now()
+        )
       `;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "";
+      if (message.toLowerCase().includes("unique") || message.includes("duplicate")) {
+        return { ok: false, error: "That email already has a login. If it is inactive, turn that one back on instead of creating another." };
+      }
+      throw error;
     }
 
     const passwordError = await writePassword(userId, password);
