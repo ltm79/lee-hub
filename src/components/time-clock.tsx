@@ -612,7 +612,8 @@ export function TimeClock() {
   const canLunch = data.canPunch && shiftOpen && last.kind !== "lunch_out";
   const canEnd = data.canPunch && shiftOpen && last.kind !== "lunch_out";
   const canReturn = data.canPunch && last?.kind === "lunch_out";
-  const canStart = data.canPunch && !shiftOpen;
+  const dayClosed = todayPunches.some((punch) => punch.kind === "end");
+  const canStart = data.canPunch && !shiftOpen && !dayClosed;
   const lunchOuts = punches.filter((punch) => punch.day === data.today && punch.kind === "lunch_out");
 
   return (
@@ -653,6 +654,7 @@ export function TimeClock() {
             {canReturn ? <Action label={busy ? "Saving…" : "Lunch in"} disabled={busy} onClick={() => void punch("lunch_in")} primary /> : null}
             {canEnd ? <Action label={busy ? "Saving…" : "End shift"} disabled={busy} onClick={() => void punch("end")} /> : null}
           </div>
+          {dayClosed && !shiftOpen ? <p className="mt-3 text-sm text-ink">You already clocked out for the day. Another shift cannot be started. Notify Karen or Lejo.</p> : null}
           {askLunch ? (
             <div className="mt-3 rounded-lg border border-line bg-paper p-3">
               <p className="text-sm text-ink">You already punched lunch out at {lunchOuts.map((punch) => clockTime(punch.at)).join(" and ")}. Punch lunch out again only if you are leaving for another lunch.</p>
