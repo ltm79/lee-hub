@@ -22,8 +22,6 @@ import {
   movementText,
   percent,
   periodLabel,
-  placeName,
-  placesFor,
   price,
   priorPeriod,
   quarterName,
@@ -33,7 +31,7 @@ import {
 import { SUBMARKETS } from "@/lib/market.places";
 import type { MarketField, MarketPoint } from "@/lib/market.types";
 
-const TABS = ["Overview", "Submarkets", "Vacancy", "Rent", "Leasing", "Construction", "Sales", "Places", "Data"] as const;
+const TABS = ["Overview", "Submarkets", "Vacancy", "Rent", "Leasing", "Construction", "Sales", "Data"] as const;
 type Tab = (typeof TABS)[number];
 
 const CRIMSON = "#cd163f";
@@ -204,7 +202,6 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
   const visibleCharts = chartSpan === "10" && chartRows.length > chartWindow ? chartRows.slice(chartRows.length - chartWindow) : chartRows;
   const chartFrom = visibleCharts[0]?.label ?? "";
   const chartTo = visibleCharts[visibleCharts.length - 1]?.label ?? "";
-  const places = chosenPeriod ? placesFor(rows ?? [], chosenMarket, chosenSub, chosenPeriod.year, chosenPeriod.quarter) : [];
   const placeTitle = chosenCity || chosenSub || chosenMarket || "Industrial";
 
   if (!rows) return <p className="text-sm text-muted">Opening Market Insight…</p>;
@@ -365,8 +362,6 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
           qoqOf={qoqOf}
           yoyOf={yoyOf}
         />
-      ) : tab === "Places" ? (
-        <Places places={places} />
       ) : (
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           {tab === "Vacancy" ? (
@@ -737,57 +732,6 @@ function VacancyAnalysis({ rows, span, year, quarter }: { rows: MarketPoint[]; s
           </div>
         </section>
       ) : null}
-    </div>
-  );
-}
-
-function Places({ places }: { places: MarketPoint[] }) {
-  if (!places.length) {
-    return (
-      <p className="mt-6 text-sm text-muted">
-        Import submarket or city rows to compare places. A blank submarket and city is the market total.
-      </p>
-    );
-  }
-  const chart = places.slice(0, 12).map((place) => ({ name: placeName(place), vacancy: place.vacancyRate ?? 0 }));
-  return (
-    <div className="mt-4 grid gap-4">
-      <ChartCard title="Vacancy by place" legend={[{ name: "Vacancy", color: CRIMSON }]}>
-        <ResponsiveContainer width="100%" height="100%">
-          <ComposedChart data={chart} layout="vertical" margin={{ left: 16, right: 8 }}>
-            <CartesianGrid stroke="#e5e5ea" horizontal={false} />
-            <XAxis type="number" unit="%" tick={{ fontSize: 11, fill: "#6e6e73" }} axisLine={false} tickLine={false} />
-            <YAxis type="category" dataKey="name" width={120} tick={{ fontSize: 11, fill: "#1d1d1f" }} axisLine={false} tickLine={false} />
-            <Tooltip />
-            <Bar dataKey="vacancy" name="Vacancy %" fill={CRIMSON} radius={[0, 4, 4, 0]} />
-          </ComposedChart>
-        </ResponsiveContainer>
-      </ChartCard>
-      <div className="overflow-x-auto rounded-xl border border-line bg-surface shadow-card">
-        <table className="w-full min-w-[48rem] text-left text-sm">
-          <thead className="text-[11px] uppercase tracking-wide text-muted">
-            <tr>
-              {["Place", "Inventory", "Vacancy", "Availability", "Asking rent", "Leasing", "Absorption", "Under construction"].map((label) => (
-                <th key={label} className="px-3 py-3 font-medium">{label}</th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {places.map((place) => (
-              <tr key={place.id || placeName(place)} className="border-t border-line transition duration-150 hover:bg-paper">
-                <td className="px-3 py-2 font-medium">{placeName(place)}</td>
-                <td className="px-3 py-2 tabular-nums">{compactSf(place.inventorySf)}</td>
-                <td className="px-3 py-2 tabular-nums">{percent(place.vacancyRate)}</td>
-                <td className="px-3 py-2 tabular-nums">{percent(place.availabilityRate)}</td>
-                <td className="px-3 py-2 tabular-nums">{rent(place.askingRent)}</td>
-                <td className="px-3 py-2 tabular-nums">{compactSf(place.leasingSf)}</td>
-                <td className="px-3 py-2 tabular-nums">{compactSf(place.absorptionSf)}</td>
-                <td className="px-3 py-2 tabular-nums">{compactSf(place.underConstructionSf)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
     </div>
   );
 }
