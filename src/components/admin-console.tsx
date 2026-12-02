@@ -622,6 +622,7 @@ function PeoplePanel({
 }) {
   const [officeFilter, setOfficeFilter] = useState("all");
   const [roleFilter, setRoleFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState("all");
   const [sort, setSort] = useState("name");
   const shown = people
     .filter((person) => {
@@ -630,6 +631,11 @@ function PeoplePanel({
       return person.office === officeFilter;
     })
     .filter((person) => (roleFilter === "all" ? true : person.role === roleFilter))
+    .filter((person) => {
+      if (statusFilter === "active") return person.active;
+      if (statusFilter === "inactive") return !person.pending && !person.active;
+      return true;
+    })
     .slice()
     .sort((a, b) => {
       const byName = a.name.localeCompare(b.name);
@@ -671,6 +677,16 @@ function PeoplePanel({
           <option value="operations">Operations Manager</option>
           <option value="assistant">Assistant</option>
           <option value="admin">Administrator</option>
+        </select>
+        <select
+          aria-label="Filter by status"
+          value={statusFilter}
+          onChange={(event) => setStatusFilter(event.target.value)}
+          className="h-10 rounded-sm border border-line bg-surface px-3 text-sm"
+        >
+          <option value="all">All statuses</option>
+          <option value="active">Active</option>
+          <option value="inactive">Inactive</option>
         </select>
         <select
           aria-label="Sort logins"
