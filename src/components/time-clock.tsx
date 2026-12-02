@@ -126,6 +126,78 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
   };
 }
 
+function listed(items: string[]) {
+  if (items.length <= 5) return items.join(", ");
+  return `${items.slice(0, 5).join(", ")} and ${items.length - 5} more`;
+}
+
+function punchInsights(days: { day: string; punches: TimePunch[] }[], now: number, today: string) {
+  const late: string[] = [];
+  const lateMeal: string[] = [];
+  const missedMeal: string[] = [];
+  const shortMeal: string[] = [];
+  const secondMeal: string[] = [];
+  const early: string[] = [];
+  const overtime: string[] = [];
+  const longDay: string[] = [];
+  const unfinished: string[] = [];
+  let onTime = 0;
+  for (const item of days) {
+    const row = summarize(item.punches, now, item.day, today);
+    if (!row.start || item.day > today) continue;
+    const label = dayLabel(item.day);
+    if (row.late) late.push(`${label} (${minutesLabel(row.late)})`);
+    else if (isWeekday(item.day)) onTime += 1;
+    const startMs = new Date(row.start.at).getTime();
+    const firstMeal = row.lunchOut[0];
+    const endMs = row.end ? new Date(row.end.at).getTime() : item.day === today ? now : null;
+    const span = endMs == null ? null : endMs - startMs;
+    if (firstMeal) {
+      if (new Date(firstMeal.at).getTime() - startMs >= 5 * 60 * 60 * 1000) lateMeal.push(label);
+    } else if (span != null && span > 6 * 60 * 60 * 1000) {
+      missedMeal.push(label);
+    }
+    row.lunchOut.forEach((punch, index) => {
+      const back = row.lunchIn[index];
+      if (!back) {
+        if (item.day < today) unfinished.push(`${label} has a lunch out without a lunch in`);
+        return;
+      }
+      const minutes = (new Date(back.at).getTime() - new Date(punch.at).getTime()) / 60000;
+      if (minutes >= 0 && minutes < 30) shortMeal.push(`${label} (${Math.round(minutes)}m)`);
+    });
+    if ((row.worked ?? 0) > 10 * 60 && row.lunchOut.length < 2) secondMeal.push(label);
+    if (row.early) early.push(label);
+    if (row.overtime > 0) overtime.push(`${label} (${minutesLabel(row.overtime)})`);
+    if ((row.worked ?? 0) > 12 * 60) longDay.push(label);
+    if (item.day < today && !row.end) unfinished.push(`${label} has no end punch`);
+  }
+  const notes: { watch: boolean; text: string }[] = [];
+  if (late.length) notes.push({ watch: true, text: `Late start on ${listed(late)}. Weekdays are scheduled for 8:00 AM.` });
+  else if (onTime) notes.push({ watch: false, text: `On time at the start of ${onTime} weekday${onTime === 1 ? "" : "s"}.` });
+  if (lateMeal.length) notes.push({ watch: true, text: `The first meal started after 5 hours on ${listed(lateMeal)}. In California it generally has to begin before the end of the 5th hour.` });
+  if (missedMeal.length) notes.push({ watch: true, text: `No meal break on ${listed(missedMeal)}, and the day ran longer than 6 hours.` });
+  if (shortMeal.length) notes.push({ watch: true, text: `A meal was shorter than 30 minutes on ${listed(shortMeal)}.` });
+  if (secondMeal.length) notes.push({ watch: true, text: `No second meal on ${listed(secondMeal)}, and the day ran past 10 hours.` });
+  if (early.length) notes.push({ watch: true, text: `Left before 5:00 PM on ${listed(early)}.` });
+  if (overtime.length) notes.push({ watch: false, text: `Past 8 hours on ${listed(overtime)}.` });
+  if (longDay.length) notes.push({ watch: true, text: `Past 12 hours on ${listed(longDay)}.` });
+  if (unfinished.length) notes.push({ watch: true, text: listed(unfinished) + "." });
+  if (!notes.length) notes.push({ watch: false, text: "No shifts in the last 14 days yet." });
+  else if (!notes.some((note) => note.watch)) notes.push({ watch: false, text: "Meal breaks in this stretch started within the first 5 hours." });
+  return notes;
+}
+
+function mealCue(start: string | undefined, lunchOut: number, now: number) {
+  if (!start || lunchOut > 0) return "";
+  const startMs = new Date(start).getTime();
+  const elapsed = now - startMs;
+  const due = clockTime(new Date(startMs + 5 * 60 * 60 * 1000).toISOString());
+  if (elapsed >= 5 * 60 * 60 * 1000) return `The 5-hour point passed at ${due}. Start the meal break if you are still on the clock.`;
+  if (elapsed >= 4 * 60 * 60 * 1000) return `Start lunch before ${due} so the meal begins before 5 hours of work.`;
+  return "";
+}
+
 function spanDays(from: string, to: string, punches: TimePunch[], today: string, includeWeekend = false) {
   const grouped = new Map<string, TimePunch[]>();
   for (const punch of punches) {
@@ -577,7 +649,9 @@ export function TimeClock() {
               </div>
             </div>
           ) : null}
-          {error ? <p className="mt-3 text-sm font-medium text-deep">{error}</p> : null}
+          {mealCue(summary.start?.at, summary.lunchOut.length, now) ? (
+            <p className="mt-3 text-sm text-ink">{mealCue(summary.start?.at, summary.lunchOut.length, now)}</p>
+          ) : null}
           <ol className="mt-4 divide-y divide-line">
             {active.punches.length ? active.punches.map((punch) => (
               <li key={punch.id} className="flex items-center justify-between py-2 text-sm">
@@ -591,8 +665,20 @@ export function TimeClock() {
 
       {data.canPunch ? (
       <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
+        <h2 className="text-sm font-semibold text-ink">Your pattern</h2>
+        <p className="mt-1 text-sm text-muted">The last 14 days. A 30-minute meal can be waived only when the day is 6 hours or less. This is a punch pattern, not a payroll decision.</p>
+        <ul className="mt-3 grid gap-2">
+          {punchInsights(mine, now, data.today).map((note) => (
+            <li key={note.text} className={`text-sm ${note.watch ? "text-deep" : "text-ink"}`}>{note.text}</li>
+          ))}
+        </ul>
+      </section>
+      ) : null}
+
+      {data.canPunch ? (
+      <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
         <h2 className="text-sm font-semibold text-ink">My days</h2>
-        <p className="mt-1 text-sm text-muted">The last 14 days. Late means after 8:00 AM. Overtime is anything past 8 hours, or a weekend shift. A red out time is before 5:00 PM.</p>
+        <p className="mt-1 text-sm text-muted">Late means a weekday start after 8:00 AM. A red out time is before 5:00 PM.</p>
         <div className="mt-3">
           <DayTable days={mine} now={now} today={data.today} />
         </div>
