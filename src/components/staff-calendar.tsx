@@ -14,6 +14,7 @@ const KINDS: Record<string, { label: string; bar: string; chip: string }> = {
   late: { label: "Arriving Late", bar: "bg-deep text-white", chip: "bg-deep" },
   conference: { label: "Conference", bar: "bg-teal text-white", chip: "bg-teal" },
   holiday: { label: "Holiday", bar: "bg-[#5c6b4a] text-white", chip: "bg-[#5c6b4a]" },
+  early: { label: "Early close", bar: "bg-[#8a5a12] text-white", chip: "bg-[#8a5a12]" },
   meeting: { label: "Staff Meeting", bar: "bg-[#5b3a8c] text-white", chip: "bg-[#5b3a8c]" },
 };
 
@@ -40,6 +41,13 @@ function shortName(name: string) {
 }
 
 function eventLabel(event: CalendarEvent) {
+  if (event.kind === "early") {
+    const close = /^([01]\d|2[0-3]):[0-5]\d$/.test(event.note) ? event.note : "";
+    const [hourText, minute] = close.split(":");
+    const hour = Number(hourText);
+    const shown = close ? `${hour % 12 || 12}:${minute} ${hour >= 12 ? "PM" : "AM"}` : "";
+    return shown ? `${event.title} · close ${shown}` : event.title;
+  }
   if (event.kind === "holiday" || event.kind === "meeting") return event.title;
   const who = shortName(event.personName);
   return who ? `${who} - ${event.title}` : event.title;
@@ -176,6 +184,7 @@ export function StaffCalendar() {
   const [detail, setDetail] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [close, setClose] = useState("13:00");
 
   function reload() {
     void loadCalendar()
@@ -231,7 +240,7 @@ export function StaffCalendar() {
 
   async function sendOffice() {
     setBusy(true);
-    const result = await postOfficeEvent({ data: { kind, title, start, end } }).catch(() => ({
+    const result = await postOfficeEvent({ data: { kind, title, start, end, close: kind === "early" ? close : "" } }).catch(() => ({
       ok: false as const,
       error: "That date could not be added.",
     }));
@@ -481,7 +490,8 @@ export function StaffCalendar() {
                   setKind(next);
                   if (next === "ooo") setTitle("Out of Office");
                   if (next === "late") setTitle("Arriving Late");
-                  if (next === "conference" || next === "holiday" || next === "meeting") setTitle("");
+                  if (next === "conference" || next === "holiday" || next === "meeting" || next === "early") setTitle("");
+                  if (next === "early") setTitle("Early close");
                 }}
                 className="mt-1 h-10 w-full rounded-sm border border-line bg-surface px-3 text-sm font-normal"
               >
@@ -493,7 +503,8 @@ export function StaffCalendar() {
                   </>
                 ) : (
                   <>
-                    <option value="holiday">Holiday</option>
+                    <option value="holiday">Holiday — office closed</option>
+                    <option value="early">Early close</option>
                     <option value="meeting">Staff Meeting</option>
                   </>
                 )}
@@ -513,6 +524,12 @@ export function StaffCalendar() {
                 <input type="date" value={end} onChange={(event) => setEnd(event.target.value)} required className="mt-1 h-10 w-full rounded-sm border border-line px-2 text-sm font-normal" />
               </label>
             </div>
+            {open === "office" && kind === "early" ? (
+              <label className="mt-3 block text-sm font-medium">
+                Office closes at
+                <input type="time" value={close} onChange={(event) => setClose(event.target.value)} required className="mt-1 h-10 w-full rounded-sm border border-line px-2 text-sm font-normal" />
+              </label>
+            ) : null}
             {open === "request" ? (
               <label className="mt-3 block text-sm font-medium">
                 Note for the operations manager

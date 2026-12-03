@@ -19,7 +19,7 @@ function clip(value: string, max: number) {
 }
 
 const REQUEST_KINDS = ["ooo", "late", "conference"] as const;
-const OFFICE_KINDS = ["holiday", "meeting"] as const;
+const OFFICE_KINDS = ["holiday", "early", "meeting"] as const;
 type Kind = (typeof REQUEST_KINDS)[number] | (typeof OFFICE_KINDS)[number];
 
 function kindOf(value: unknown, office = false): Kind | null {
@@ -280,7 +280,7 @@ export const reviewCalendarRequest = createServerFn({ method: "POST" })
 
 export const postOfficeEvent = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((data: { kind?: string; title?: string; start?: string; end?: string }) => data)
+  .validator((data: { kind?: string; title?: string; start?: string; end?: string; close?: string }) => data)
   .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
     const member = await memberOf(context.userId);
     if (!member?.canReview) return { ok: false, error: "An operations manager adds office dates." };
@@ -288,17 +288,19 @@ export const postOfficeEvent = createServerFn({ method: "POST" })
     const title = clip(text(data?.title), 80);
     const start = dayOf(data?.start);
     const end = dayOf(data?.end);
-    if (!kind) return { ok: false, error: "Choose a holiday or a staff meeting." };
+    const close = /^([01]\d|2[0-3]):[0-5]\d$/.test(text(data?.close)) ? text(data.close) : "";
+    if (!kind) return { ok: false, error: "Choose a holiday, an early close, or a staff meeting." };
     if (!title) return { ok: false, error: "Name the date." };
+    if (kind === "early" && !close) return { ok: false, error: "Choose the time the office closes." };
     if (!start || !end) return { ok: false, error: "Choose a start and end date." };
     const days = spanDays(start, end);
     if (days < 0) return { ok: false, error: "The end date has to be on or after the start." };
     if (days > 21) return { ok: false, error: "An office date can cover up to 21 days." };
     await member.db`
       insert into calendar_events (
-        id, kind, title, person_name, user_id, start_date, end_date, status, reviewer_name, reviewed_at
+        id, kind, title, note, person_name, user_id, start_date, end_date, status, reviewer_name, reviewed_at
       ) values (
-        ${crypto.randomUUID()}, ${kind}, ${title}, ${""}, ${context.userId}, ${start}, ${end}, 'approved', ${member.name}, now()
+        ${crypto.randomUUID()}, ${kind}, ${title}, ${kind === "early" ? close : ""}, ${""}, ${context.userId}, ${start}, ${end}, 'approved', ${member.name}, now()
       )
     `;
     return { ok: true };

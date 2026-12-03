@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { loadTimeclock, punchClock, adjustPunch, removePunch, addPunch, type TimePunch } from "@/lib/timeclock.functions";
+import { loadTimeclock, punchClock, adjustPunch, removePunch, addPunch, saveDayMark, type TimePunch, type ClockMark } from "@/lib/timeclock.functions";
 
 const ZONE = "America/Los_Angeles";
 
@@ -45,6 +45,39 @@ const START_MIN = 8 * 60;
 const END_MIN = 17 * 60;
 const SHIFT_MIN = 8 * 60;
 
+type DayNote = { kind: "closed" | "early" | "off" | "late"; title: string; close: string } | null;
+
+function hourLabel(value: string) {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+  if (!match) return "";
+  const hour = Number(match[1]);
+  return `${hour % 12 || 12}:${match[2]} ${hour >= 12 ? "PM" : "AM"}`;
+}
+
+function noteFrom(mark?: ClockMark): DayNote {
+  if (!mark?.kind) return null;
+  return { kind: mark.kind, title: mark.title, close: mark.close };
+}
+
+function noteLabel(note: DayNote) {
+  if (!note) return "";
+  if (note.kind === "closed") return note.title || "Office closed";
+  if (note.kind === "off") return note.title || "Time off";
+  if (note.kind === "late") return note.title || "Arriving late";
+  const close = hourLabel(note.close);
+  return close ? `${note.title || "Early close"} at ${close}` : note.title || "Early close";
+}
+
+function closeMinutes(note: DayNote) {
+  const match = note?.kind === "early" ? /^([01]\d|2[0-3]):([0-5]\d)$/.exec(note.close) : null;
+  if (!match) return END_MIN;
+  return Number(match[1]) * 60 + Number(match[2]);
+}
+
+function noteMap(marks: ClockMark[]) {
+  return Object.fromEntries(marks.map((mark) => [mark.day, noteFrom(mark)]));
+}
+
 function pacificMinutes(value: string) {
   const parts = new Intl.DateTimeFormat("en-US", { timeZone: ZONE, hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date(value));
   const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
@@ -69,7 +102,7 @@ function addDays(day: string, count: number) {
   return next.toISOString().slice(0, 10);
 }
 
-function summarize(punches: TimePunch[], now: number, day: string, today: string) {
+function summarize(punches: TimePunch[], now: number, day: string, today: string, note: DayNote = null) {
   const ordered = [...punches].sort((a, b) => a.at.localeCompare(b.at));
   const shifts: TimePunch[][] = [];
   for (const punch of ordered) {
@@ -120,11 +153,13 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
   const startMinute = start ? pacificMinutes(start.at) : null;
   const late = startMinute != null && scheduled && startMinute > START_MIN && startMinute <= END_MIN ? startMinute - START_MIN : 0;
   const endMinute = end && last?.kind === "end" ? pacificMinutes(end.at) : null;
-  const early = endMinute != null && scheduled && endMinute < END_MIN && endMinute >= START_MIN ? END_MIN - endMinute : 0;
+  const endLimit = closeMinutes(note);
+  const excused = note?.kind === "closed" || note?.kind === "off";
+  const early = endMinute != null && scheduled && !excused && endMinute < endLimit && endMinute >= START_MIN ? endLimit - endMinute : 0;
   const overtime = worked == null ? 0 : scheduled ? Math.max(0, worked - SHIFT_MIN) : worked;
-  const absent = scheduled && !start && day < today;
-  const waiting = scheduled && !start && day === today;
-  const status = absent ? "Absent" : waiting ? "Not in yet" : !start ? "Weekend" : last?.kind === "lunch_out" ? "At lunch" : open ? "On shift" : "Shift ended";
+  const absent = scheduled && !start && day < today && !excused;
+  const waiting = scheduled && !start && day === today && !excused;
+  const status = note?.kind === "closed" && !start ? "Office closed" : note?.kind === "off" && !start ? "Time off" : absent ? "Absent" : waiting ? "Not in yet" : !start ? "Weekend" : last?.kind === "lunch_out" ? "At lunch" : open ? "On shift" : "Shift ended";
   let timing = "";
   if (started) {
     const bits = [pieces.join(". ")];
@@ -145,6 +180,8 @@ function summarize(punches: TimePunch[], now: number, day: string, today: string
     status,
     shifts: pieces.length,
     timing,
+    noteKind: note?.kind ?? "",
+    noteLabel: noteLabel(note),
   };
 }
 
@@ -164,7 +201,7 @@ function spoken(minutes: number) {
   return rest ? `${hourLabel} and ${rest === 1 ? "1 minute" : `${rest} minutes`}` : hourLabel;
 }
 
-function punchInsights(days: { day: string; punches: TimePunch[] }[], now: number, today: string) {
+function punchInsights(days: { day: string; punches: TimePunch[] }[], now: number, today: string, dayNotes: Record<string, DayNote> = {}) {
   const late: string[] = [];
   const onTimeDays: string[] = [];
   const lateMeal: string[] = [];
@@ -176,7 +213,7 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
   const longDay: string[] = [];
   const unfinished: string[] = [];
   for (const item of days) {
-    const row = summarize(item.punches, now, item.day, today);
+    const row = summarize(item.punches, now, item.day, today, dayNotes[item.day] ?? null);
     if (!row.start || item.day > today) continue;
     const label = dayLabel(item.day);
     const startMinute = pacificMinutes(row.start.at);
@@ -203,7 +240,11 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
       if (minutes >= 0 && minutes < 60) shortMeal.push(`${label} was ${spoken(minutes)}, from ${clockTime(punch.at)} to ${clockTime(back.at)}`);
     });
     if ((row.worked ?? 0) > 10 * 60 && row.lunchOut.length < 2) secondMeal.push(`${label} was ${spoken(row.worked ?? 0)} with only one lunch`);
-    if (row.early) early.push(`${label} ended at ${row.end ? clockTime(row.end.at) : "—"}, ${spoken(row.early)} before 5:00 PM`);
+    if (row.early) {
+      const limit = closeMinutes(dayNotes[item.day] ?? null);
+      const until = limit === END_MIN ? "5:00 PM" : hourLabel(`${String(Math.floor(limit / 60)).padStart(2, "0")}:${String(limit % 60).padStart(2, "0")}`);
+      early.push(`${label} ended at ${row.end ? clockTime(row.end.at) : "—"}, ${spoken(row.early)} before ${until}`);
+    }
     if (row.overtime > 0) overtime.push(`${label} was ${spoken(row.overtime)} past an 8-hour day`);
     if ((row.worked ?? 0) > 12 * 60) longDay.push(`${label} was ${spoken(row.worked ?? 0)}`);
     if (item.day < today && !row.end) unfinished.push(`${label}: started at ${clockTime(row.start.at)} and never punched out`);
@@ -215,7 +256,7 @@ function punchInsights(days: { day: string; punches: TimePunch[] }[], now: numbe
   if (missedMeal.length) notes.push({ watch: true, title: "A long day had no lunch", detail: `A day longer than 6 hours needs a lunch, and that lunch has to start before 5 hours of work. ${listed(missedMeal)}.` });
   if (shortMeal.length) notes.push({ watch: true, title: "Lunch was shorter than 1 hour", detail: `The office lunch is 1 hour. ${listed(shortMeal)}.` });
   if (secondMeal.length) notes.push({ watch: true, title: "A very long day had only one lunch", detail: `After 10 hours, a second lunch is expected. ${listed(secondMeal)}.` });
-  if (early.length) notes.push({ watch: true, title: "You left before 5:00 PM", detail: `The weekday schedule ends at 5:00 PM. ${listed(early)}.` });
+  if (early.length) notes.push({ watch: true, title: "You left before the office closed", detail: `Weekdays run to 5:00 PM unless the calendar closes earlier. ${listed(early)}.` });
   if (overtime.length) notes.push({ watch: false, title: "You worked past 8 hours", detail: listed(overtime) + "." });
   if (longDay.length) notes.push({ watch: true, title: "A day went past 12 hours", detail: listed(longDay) + "." });
   if (unfinished.length) notes.push({ watch: true, title: "A punch looks unfinished", detail: `Ask an operations manager to correct it if the time is wrong. ${listed(unfinished)}.` });
@@ -254,7 +295,7 @@ function pdfText(value: string) {
   return value.replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-async function exportTimePdf(name: string, from: string, to: string, punches: TimePunch[], today: string) {
+async function exportTimePdf(name: string, from: string, to: string, punches: TimePunch[], today: string, notes: Record<string, DayNote> = {}) {
   const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create();
   const font = await doc.embedFont(StandardFonts.Helvetica);
@@ -264,7 +305,7 @@ async function exportTimePdf(name: string, from: string, to: string, punches: Ti
   const crimson = rgb(0.59, 0, 0.18);
   const white = rgb(1, 1, 1);
   const days = spanDays(from, to, punches, today, true).slice().reverse();
-  const totals = tally(days, Date.now(), today);
+  const totals = tally(days, Date.now(), today, notes);
   let page = doc.addPage([612, 792]);
   const banner = () => {
     page.drawRectangle({ x: 0, y: 742, width: 612, height: 50, color: crimson });
@@ -287,7 +328,10 @@ async function exportTimePdf(name: string, from: string, to: string, punches: Ti
     totals.lateDays ? `Late ${totals.lateDays} ${totals.lateDays === 1 ? "day" : "days"}, ${minutesLabel(totals.late)}` : "Late none",
     totals.overtime ? `Overtime ${minutesLabel(totals.overtime)}` : "Overtime none",
     totals.absent ? `Absent ${totals.absent}` : "Absent none",
-  ];
+    totals.closed ? `Office closed ${totals.closed}` : "",
+    totals.off ? `Time off ${totals.off}` : "",
+    totals.earlyClose ? `Early close ${totals.earlyClose}` : "",
+  ].filter(Boolean);
   page.drawText(facts.join("    "), { x: 48, y, size: 10, font: bold, color: ink });
   y -= 26;
   const cols = [48, 112, 168, 248, 328, 388, 448, 508];
@@ -305,10 +349,11 @@ async function exportTimePdf(name: string, from: string, to: string, punches: Ti
       nextPage();
       headerRow();
     }
-    const row = summarize(item.punches, now, item.day, today);
+    const row = summarize(item.punches, now, item.day, today, notes[item.day] ?? null);
+    const mark = row.noteLabel;
     const cells = [
       dayLabel(item.day),
-      row.start ? clockTime(row.start.at) : row.absent ? "Absent" : "—",
+      row.start ? clockTime(row.start.at) : row.absent ? "Absent" : mark || "—",
       row.lunchOut.map((punch) => clockTime(punch.at)).join(", ") || "—",
       row.lunchIn.map((punch) => clockTime(punch.at)).join(", ") || "—",
       row.end ? clockTime(row.end.at) : "—",
@@ -316,11 +361,15 @@ async function exportTimePdf(name: string, from: string, to: string, punches: Ti
       row.overtime ? minutesLabel(row.overtime) : "—",
       minutesLabel(row.worked),
     ];
-    cells.forEach((cell, index) => page.drawText(pdfText(cell).slice(0, 24), { x: cols[index], y, size: 9, font, color: ink }));
+    cells.forEach((cell, index) => page.drawText(pdfText(cell).slice(0, 28), { x: cols[index], y, size: 9, font, color: ink }));
+    if (mark && row.start) {
+      y -= 11;
+      page.drawText(pdfText(mark).slice(0, 70), { x: 48, y, size: 8, font, color: muted });
+    }
     y -= 18;
   }
   if (y < 64) nextPage();
-  page.drawText("Late is a weekday start after 8:00 AM. Overtime is time past 8 hours, or any weekend shift.", {
+  page.drawText("Late is a weekday start after 8:00 AM. A day can also show an office closure, early close, or approved time off from the staff calendar.", {
     x: 48,
     y: 48,
     size: 8,
@@ -338,10 +387,10 @@ async function exportTimePdf(name: string, from: string, to: string, punches: Ti
   URL.revokeObjectURL(url);
 }
 
-function tally(days: { day: string; punches: TimePunch[] }[], now: number, today: string) {
+function tally(days: { day: string; punches: TimePunch[] }[], now: number, today: string, notes: Record<string, DayNote> = {}) {
   return days.reduce(
     (sum, item) => {
-      const row = summarize(item.punches, now, item.day, today);
+      const row = summarize(item.punches, now, item.day, today, notes[item.day] ?? null);
       return {
         worked: sum.worked + (row.worked ?? 0),
         late: sum.late + row.late,
@@ -349,9 +398,12 @@ function tally(days: { day: string; punches: TimePunch[] }[], now: number, today
         early: sum.early + row.early,
         overtime: sum.overtime + row.overtime,
         absent: sum.absent + (row.absent ? 1 : 0),
+        closed: sum.closed + (row.noteKind === "closed" ? 1 : 0),
+        off: sum.off + (row.noteKind === "off" ? 1 : 0),
+        earlyClose: sum.earlyClose + (row.noteKind === "early" ? 1 : 0),
       };
     },
-    { worked: 0, late: 0, lateDays: 0, early: 0, overtime: 0, absent: 0 },
+    { worked: 0, late: 0, lateDays: 0, early: 0, overtime: 0, absent: 0, closed: 0, off: 0, earlyClose: 0 },
   );
 }
 
@@ -361,15 +413,19 @@ function DayTable({
   today,
   userId = "",
   onChanged,
+  marks = [],
 }: {
   days: { day: string; punches: TimePunch[] }[];
   now: number;
   today: string;
   userId?: string;
   onChanged?: () => Promise<void>;
+  marks?: ClockMark[];
 }) {
   if (!days.length) return <p className="text-sm text-muted">No days in this range.</p>;
-  const totals = tally(days, now, today);
+  const notes = noteMap(marks);
+  const byDay = Object.fromEntries(marks.map((mark) => [mark.day, mark]));
+  const totals = tally(days, now, today, notes);
   const editable = Boolean(onChanged && userId);
   return (
     <div className="grid gap-3">
@@ -390,10 +446,14 @@ function DayTable({
           </thead>
           <tbody>
             {days.map(({ day, punches }) => {
-              const row = summarize(punches, now, day, today);
+              const row = summarize(punches, now, day, today, notes[day] ?? null);
               return (
                 <tr key={day} className="border-t border-line align-top">
-                  <td className="px-3 py-2 font-medium text-ink">{dayLabel(day)}</td>
+                  <td className="px-3 py-2 font-medium text-ink">
+                    <p>{dayLabel(day)}</p>
+                    {row.noteLabel ? <p className="mt-1 text-xs font-medium text-deep">{row.noteLabel}</p> : null}
+                    {editable && onChanged ? <DayOverride key={`${day}-${byDay[day]?.override ?? "calendar"}-${byDay[day]?.close ?? ""}`} userId={userId} day={day} mark={byDay[day]} onChanged={onChanged} /> : null}
+                  </td>
                   <PunchCell day={day} kind="start" punches={punches} empty={row.absent ? "Absent" : "—"} tone={row.late ? "text-deep" : ""} editable={editable} userId={userId} onChanged={onChanged} />
                   <PunchCell day={day} kind="lunch_out" punches={punches} editable={editable} userId={userId} onChanged={onChanged} />
                   <PunchCell day={day} kind="lunch_in" punches={punches} editable={editable} userId={userId} onChanged={onChanged} />
@@ -408,6 +468,64 @@ function DayTable({
         </table>
       </div>
     </div>
+  );
+}
+
+function DayOverride({ userId, day, mark, onChanged }: { userId: string; day: string; mark?: ClockMark; onChanged: () => Promise<void> }) {
+  const [kind, setKind] = useState(mark?.override || "");
+  const [close, setClose] = useState(mark?.close || "13:00");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  return (
+    <span className="mt-1 flex flex-wrap items-center gap-1">
+      <select
+        value={kind}
+        onChange={(event) => {
+          const next = event.target.value;
+          setKind(next);
+          if (!next) {
+            setBusy(true);
+            setError("");
+            void saveDayMark({ data: { userId, day, kind: "" } })
+              .then(async (result) => {
+                if (!result.ok) setError(result.error);
+                else await onChanged();
+              })
+              .catch(() => setError("Not saved"))
+              .finally(() => setBusy(false));
+          }
+        }}
+        className="h-8 rounded-md border border-line bg-surface px-1 text-xs text-ink"
+      >
+        <option value="">Calendar</option>
+        <option value="closed">Office closed</option>
+        <option value="early">Early close</option>
+        <option value="off">Time off</option>
+        <option value="clear">Ignore calendar</option>
+      </select>
+      {kind === "early" ? <input type="time" value={close} onChange={(event) => setClose(event.target.value)} className="h-8 rounded-md border border-line bg-surface px-1 text-xs text-ink" /> : null}
+      {kind && kind !== mark?.override ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            setError("");
+            void saveDayMark({ data: { userId, day, kind, close } })
+              .then(async (result) => {
+                if (!result.ok) setError(result.error);
+                else await onChanged();
+              })
+              .catch(() => setError("Not saved"))
+              .finally(() => setBusy(false));
+          }}
+          className="text-xs font-semibold text-ink"
+        >
+          Save
+        </button>
+      ) : null}
+      {error ? <span className="text-xs text-deep">{error}</span> : null}
+    </span>
   );
 }
 
@@ -628,7 +746,7 @@ export function TimeClock() {
   const active = open
     ? { day: open.day, punches: punches.filter((punch) => punch.day === open.day) }
     : { day: data.today, punches: todayPunches };
-  const summary = summarize(active.punches, now, active.day, data.today);
+  const summary = summarize(active.punches, now, active.day, data.today, noteFrom((data.marks ?? []).find((mark) => mark.day === data.today)));
   const last = active.punches[active.punches.length - 1];
   const shiftOpen = last != null && last.kind !== "end";
   const canLunch = data.canPunch && shiftOpen && last.kind !== "lunch_out";
@@ -705,7 +823,7 @@ export function TimeClock() {
       <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
         <h2 className="text-sm font-semibold text-ink">Insight</h2>
         <ul className="mt-3 grid gap-2">
-          {punchInsights(mine, now, data.today).map((note) => (
+          {punchInsights(mine, now, data.today, noteMap(data.marks ?? [])).map((note) => (
             <li key={note.title} className="rounded-lg bg-paper px-3 py-3">
               <p className={`text-sm font-semibold ${note.watch ? "text-deep" : "text-ink"}`}>{note.title}</p>
               <p className="mt-1 text-sm text-ink-soft">{note.detail}</p>
@@ -718,9 +836,9 @@ export function TimeClock() {
       {data.canPunch ? (
       <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
         <h2 className="text-sm font-semibold text-ink">My days</h2>
-        <p className="mt-1 text-sm text-muted">Late means a weekday start after 8:00 AM. A red out time is before 5:00 PM.</p>
+        <p className="mt-1 text-sm text-muted">Late means a weekday start after 8:00 AM. A red out time is before the office closes. Holidays, early closes, and approved time off come from the staff calendar.</p>
         <div className="mt-3">
-          <DayTable days={mine} now={now} today={data.today} />
+          <DayTable days={mine} now={now} today={data.today} marks={data.marks ?? []} />
         </div>
       </section>
       ) : null}
@@ -728,7 +846,7 @@ export function TimeClock() {
       {data.canReport ? (
         <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Staff report</h2>
-          <p className="mt-1 text-sm text-muted">Pick a from and through date. Saturday and Sunday are included.</p>
+          <p className="mt-1 text-sm text-muted">Pick a from and through date. Saturday and Sunday are included. Calendar marks can be overridden on a day.</p>
           <form
             className="mt-3 flex flex-wrap items-end gap-2"
             onSubmit={(event) => {
@@ -763,7 +881,7 @@ export function TimeClock() {
               onClick={() => {
                 const person = data.staff.find((item) => item.userId === userId);
                 setExporting(true);
-                void exportTimePdf(person?.name ?? "Staff", data.from, data.to, data.report, data.today)
+                void exportTimePdf(person?.name ?? "Staff", data.from, data.to, data.report, data.today, noteMap(data.reportMarks ?? []))
                   .catch(() => setError("The PDF could not be created."))
                   .finally(() => setExporting(false));
               }}
@@ -774,7 +892,7 @@ export function TimeClock() {
             </button>
           </form>
           <div className="mt-4">
-            <DayTable days={spanDays(data.from, data.to, data.report, data.today, true)} now={now} today={data.today} userId={userId} onChanged={async () => { await reload(); }} />
+            <DayTable days={spanDays(data.from, data.to, data.report, data.today, true)} now={now} today={data.today} userId={userId} marks={data.reportMarks ?? []} onChanged={async () => { await reload(); }} />
           </div>
         </section>
       ) : null}

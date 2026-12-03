@@ -135,6 +135,88 @@ async function punchesFor(db: Awaited<ReturnType<typeof getDb>>, userId: string,
   });
 }
 
+export type ClockMark = {
+  day: string;
+  kind: "" | "closed" | "early" | "off" | "late";
+  title: string;
+  close: string;
+  override: "" | "closed" | "early" | "off" | "clear";
+};
+
+async function ensureDayMarks(db: Awaited<ReturnType<typeof getDb>>) {
+  await db`
+    create table if not exists time_day_marks (
+      user_id text not null,
+      day text not null,
+      kind text not null,
+      close_at text not null default '',
+      primary key (user_id, day)
+    )
+  `;
+}
+
+async function clockMarks(db: Awaited<ReturnType<typeof getDb>>, userId: string, from: string, to: string): Promise<ClockMark[]> {
+  if (!userId || !from || !to || to < from) return [];
+  await ensureDayMarks(db);
+  const events = await db<{ kind: string; title: string; note: string; user_id: string; start_date: string; end_date: string }>`
+    select kind, title, note, user_id, start_date, end_date
+    from calendar_events
+    where status = 'approved' and end_date >= ${from} and start_date <= ${to}
+  `;
+  const overrides = await db<{ day: string; kind: string; close_at: string }>`
+    select day, kind, close_at from time_day_marks
+    where user_id = ${userId} and day >= ${from} and day <= ${to}
+  `;
+  const byDay = new Map(overrides.map((row) => [row.day, row]));
+  const marks: ClockMark[] = [];
+  for (let day = from; day <= to; day = addDays(day, 1)) {
+    const mine = events.filter((event) => event.start_date.slice(0, 10) <= day && event.end_date.slice(0, 10) >= day);
+    const away = mine.find((event) => event.user_id === userId && (event.kind === "ooo" || event.kind === "conference"));
+    const holiday = mine.find((event) => event.kind === "holiday");
+    const early = mine.find((event) => event.kind === "early");
+    const late = mine.find((event) => event.user_id === userId && event.kind === "late");
+    let kind: ClockMark["kind"] = "";
+    let title = "";
+    let close = "";
+    if (away) {
+      kind = "off";
+      title = away.title || "Time off";
+    } else if (holiday) {
+      kind = "closed";
+      title = holiday.title || "Office closed";
+    } else if (early) {
+      kind = "early";
+      title = early.title || "Early close";
+      close = /^([01]\d|2[0-3]):[0-5]\d$/.test(early.note) ? early.note : "";
+    } else if (late) {
+      kind = "late";
+      title = late.title || "Arriving late";
+    }
+    const saved = byDay.get(day);
+    const override = saved && (saved.kind === "closed" || saved.kind === "early" || saved.kind === "off" || saved.kind === "clear") ? saved.kind : "";
+    if (override === "clear") {
+      kind = "";
+      title = "";
+      close = "";
+    } else if (override === "closed") {
+      kind = "closed";
+      title = "Office closed";
+      close = "";
+    } else if (override === "off") {
+      kind = "off";
+      title = "Time off";
+      close = "";
+    } else if (override === "early") {
+      kind = "early";
+      title = "Early close";
+      close = /^([01]\d|2[0-3]):[0-5]\d$/.test(saved?.close_at ?? "") ? saved?.close_at ?? "" : "";
+    }
+    if (!kind && !override) continue;
+    marks.push({ day, kind, title, close, override });
+  }
+  return marks;
+}
+
 export const loadTimeclock = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
   .validator((data: { from?: string; to?: string; userId?: string }) => data ?? {})
@@ -175,6 +257,8 @@ export const loadTimeclock = createServerFn({ method: "GET" })
     const trend = member.canReport && reportUser
       ? await punchesFor(member.db, reportUser, addDays(today, -55), addDays(today, 1))
       : [];
+    const marks = member.canPunch ? await clockMarks(member.db, context.userId, addDays(today, -13), today) : [];
+    const reportMarks = member.canReport && reportUser ? await clockMarks(member.db, reportUser, from, to < from ? from : to) : [];
     return {
       ok: true as const,
       name: member.name,
@@ -188,6 +272,8 @@ export const loadTimeclock = createServerFn({ method: "GET" })
       to: to < from ? from : to,
       report,
       trend,
+      marks,
+      reportMarks,
     };
   });
 
@@ -347,6 +433,36 @@ export const addPunch = createServerFn({ method: "POST" })
     await member.db`
       insert into time_punches (id, user_id, person_name, kind, punched_at, note)
       values (${crypto.randomUUID()}, ${userId}, ${name}, ${kind}, ${at}, ${`Added by ${member.name}`.slice(0, 160)})
+    `;
+    return { ok: true };
+  });
+
+export const saveDayMark = createServerFn({ method: "POST" })
+  .middleware([authMiddleware])
+  .validator((data: { userId?: string; day?: string; kind?: string; close?: string }) => data)
+  .handler(async ({ context, data }): Promise<{ ok: true } | { ok: false; error: string }> => {
+    const member = await memberOf(context.userId);
+    if (!member?.canReport) return { ok: false, error: "An operations manager sets the day." };
+    const userId = text(data?.userId).slice(0, 80);
+    const day = dayOf(data?.day);
+    const kind = text(data?.kind);
+    const close = /^([01]\d|2[0-3]):[0-5]\d$/.test(text(data?.close)) ? text(data.close) : "";
+    const name = userId ? await staffName(member.db, userId) : "";
+    if (!name || !day) return { ok: false, error: "Choose the employee and the day." };
+    if (kind !== "" && kind !== "closed" && kind !== "early" && kind !== "off" && kind !== "clear") {
+      return { ok: false, error: "Choose how this day should be marked." };
+    }
+    if (kind === "early" && !close) return { ok: false, error: "Choose the early close time." };
+    await ensureDayMarks(member.db);
+    if (!kind) {
+      await member.db`delete from time_day_marks where user_id = ${userId} and day = ${day}`;
+      return { ok: true };
+    }
+    await member.db`
+      insert into time_day_marks (user_id, day, kind, close_at)
+      values (${userId}, ${day}, ${kind}, ${kind === "early" ? close : ""})
+      on conflict (user_id, day) do update
+      set kind = ${kind}, close_at = ${kind === "early" ? close : ""}
     `;
     return { ok: true };
   });
