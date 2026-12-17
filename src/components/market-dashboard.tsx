@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Bar,
   CartesianGrid,
@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { FileDown } from "lucide-react";
 import { MarketData } from "@/components/market-data";
 import { listMarket } from "@/lib/market.functions";
 import {
@@ -100,7 +101,10 @@ function Kpi({
   );
 }
 
-function ChartCard({ title, legend, children }: { title: string; legend: { name: string; color: string }[]; children: ReactNode }) {
+function ChartCard({ title, caption, range, legend, children }: { title: string; caption: string; range: string; legend: { name: string; color: string }[]; children: ReactNode }) {
+  const chartRef = useRef<HTMLDivElement>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
   return (
     <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -114,9 +118,126 @@ function ChartCard({ title, legend, children }: { title: string; legend: { name:
           ))}
         </div>
       </div>
-      <div className="mt-3 h-64">{children}</div>
+      <div ref={chartRef} className="mt-3 h-64">{children}</div>
+      <div className="mt-2 flex items-center justify-end gap-2">
+        {error ? <p className="text-xs text-deep">{error}</p> : null}
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            const node = chartRef.current;
+            if (!node) return;
+            setBusy(true);
+            setError("");
+            void exportChartPdf(node, title, caption, range, legend)
+              .catch(() => setError("The PDF could not be created."))
+              .finally(() => setBusy(false));
+          }}
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 text-xs font-semibold text-ink transition duration-150 hover:border-deep hover:text-deep disabled:opacity-60"
+        >
+          <FileDown className="size-3.5" />
+          {busy ? "Creating…" : "Export PDF"}
+        </button>
+      </div>
     </section>
   );
+}
+
+const ChartPlace = createContext("Industrial");
+
+function pdfSafe(value: string) {
+  return value.replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+async function exportChartPdf(node: HTMLElement, title: string, caption: string, range: string, legend: { name: string; color: string }[]) {
+  const svg = node.querySelector("svg");
+  if (!svg) throw new Error("No chart");
+  const box = svg.getBoundingClientRect();
+  if (box.width < 10 || box.height < 10) throw new Error("Chart is not ready");
+  const clone = svg.cloneNode(true) as SVGElement;
+  clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+  clone.setAttribute("width", String(Math.round(box.width)));
+  clone.setAttribute("height", String(Math.round(box.height)));
+  const xml = new XMLSerializer().serializeToString(clone);
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const next = new Image();
+    next.onload = () => resolve(next);
+    next.onerror = () => reject(new Error("Chart image failed"));
+    next.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+  });
+  const scale = 2;
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.round(box.width * scale);
+  canvas.height = Math.round(box.height * scale);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Chart image failed");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const png = await new Promise<ArrayBuffer>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) reject(new Error("Chart image failed"));
+      else void blob.arrayBuffer().then(resolve, reject);
+    }, "image/png");
+  });
+  const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([612, 792]);
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+  const ink = rgb(0.12, 0.12, 0.13);
+  const muted = rgb(0.38, 0.38, 0.42);
+  const crimson = rgb(0.59, 0, 0.18);
+  const white = rgb(1, 1, 1);
+  const picture = await doc.embedPng(png);
+  page.drawRectangle({ x: 0, y: 742, width: 612, height: 50, color: crimson });
+  page.drawText("LEE & ASSOCIATES", { x: 48, y: 764, size: 11, font: bold, color: white });
+  page.drawText("Market Analytics", { x: 48, y: 750, size: 9, font, color: white });
+  page.drawText(pdfSafe(title).slice(0, 64) || "Chart", { x: 48, y: 700, size: 20, font: bold, color: ink });
+  const subtitle = [caption, range].map(pdfSafe).filter(Boolean).join("   ");
+  if (subtitle) page.drawText(subtitle.slice(0, 90), { x: 48, y: 678, size: 11, font, color: muted });
+  let x = 48;
+  let y = 652;
+  for (const item of legend) {
+    const label = pdfSafe(item.name).slice(0, 32);
+    const width = font.widthOfTextAtSize(label, 9) + 22;
+    if (x + width > 564) {
+      x = 48;
+      y -= 16;
+    }
+    const color = item.color.replace("#", "");
+    const value = Number.parseInt(color.length === 6 ? color : "888888", 16);
+    page.drawRectangle({
+      x,
+      y,
+      width: 8,
+      height: 8,
+      color: rgb(((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255),
+    });
+    page.drawText(label, { x: x + 12, y, size: 9, font, color: ink });
+    x += width;
+  }
+  const maxTop = y - 28;
+  const maxHeight = maxTop - 72;
+  const maxWidth = 516;
+  let drawW = maxWidth;
+  let drawH = maxWidth * (box.height / box.width);
+  if (drawH > maxHeight) {
+    drawH = maxHeight;
+    drawW = maxHeight * (box.width / box.height);
+  }
+  page.drawImage(picture, { x: (612 - drawW) / 2, y: 72 + (maxHeight - drawH) / 2, width: drawW, height: drawH });
+  const stamped = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+  page.drawText(pdfSafe(`Lee Hub  ·  ${stamped}  ·  For presentation use`), { x: 48, y: 40, size: 9, font, color: muted });
+  const bytes = await doc.save();
+  const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const slug = pdfSafe(title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "chart";
+  link.href = url;
+  link.download = `market-${slug}.pdf`;
+  link.click();
+  URL.revokeObjectURL(url);
 }
 
 function axis(value: number) {
@@ -208,6 +329,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
   if (!rows) return <p className="text-sm text-muted">Opening Market Insight…</p>;
 
   return (
+    <ChartPlace.Provider value={placeTitle}>
     <div>
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div>
@@ -401,6 +523,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
         </div>
       )}
     </div>
+    </ChartPlace.Provider>
   );
 }
 
@@ -794,8 +917,12 @@ function TimeChart({
   right?: "percent" | "sf" | "money" | "count";
 }) {
   const legend = [...bars, ...lines].map((item) => ({ name: item.name, color: item.color }));
+  const place = useContext(ChartPlace);
+  const first = String(rows[0]?.label ?? "");
+  const last = String(rows[rows.length - 1]?.label ?? "");
+  const range = first && last && first !== last ? `${first} – ${last}` : first;
   return (
-    <ChartCard title={title} legend={legend}>
+    <ChartCard title={title} caption={place === "Industrial" ? "Industrial" : `${place} · Industrial`} range={range} legend={legend}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ left: 4, right: right ? 4 : 8, top: 8 }}>
           <CartesianGrid stroke="#e5e5ea" vertical={false} />
