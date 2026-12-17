@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCurrentUser } from "@/lib/auth/use-current-user";
 import {
   Bar,
   CartesianGrid,
@@ -101,10 +102,12 @@ function Kpi({
   );
 }
 
-function ChartCard({ title, caption, range, legend, children }: { title: string; caption: string; range: string; legend: { name: string; color: string }[]; children: ReactNode }) {
+function ChartCard({ title, caption, range, legend, rows, children }: { title: string; caption: string; range: string; legend: { key: string; name: string; color: string; unit: "percent" | "sf" | "money" | "count" }[]; rows: Record<string, string | number | null>[]; children: ReactNode }) {
   const chartRef = useRef<HTMLDivElement>(null);
+  const user = useCurrentUser();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const preparedBy = user?.displayName?.trim() || user?.primaryEmail?.split("@")[0] || "Lee & Associates";
   return (
     <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -129,7 +132,7 @@ function ChartCard({ title, caption, range, legend, children }: { title: string;
             if (!node) return;
             setBusy(true);
             setError("");
-            void exportChartPdf(node, title, caption, range, legend)
+            void exportChartPdf(node, title, caption, range, legend, rows, preparedBy)
               .catch(() => setError("The PDF could not be created."))
               .finally(() => setBusy(false));
           }}
@@ -149,7 +152,65 @@ function pdfSafe(value: string) {
   return value.replace(/[^\x20-\x7E]/g, " ").replace(/\s+/g, " ").trim();
 }
 
-async function exportChartPdf(node: HTMLElement, title: string, caption: string, range: string, legend: { name: string; color: string }[]) {
+function pdfFit(text: string, face: { widthOfTextAtSize: (value: string, size: number) => number }, size: number, max: number) {
+  let value = pdfSafe(text);
+  if (face.widthOfTextAtSize(value, size) <= max) return value;
+  while (value.length > 1 && face.widthOfTextAtSize(`${value}...`, size) > max) value = value.slice(0, -1);
+  return `${value}...`;
+}
+
+async function rasterSvg(url: string, width: number, viewBox?: string) {
+  let xml = await fetch(url).then((response) => {
+    if (!response.ok) throw new Error("Logo missing");
+    return response.text();
+  });
+  if (viewBox) xml = xml.replace(/viewBox="[^"]+"/, `viewBox="${viewBox}"`);
+  const view = /viewBox="(?:[\d.]+ ){2}([\d.]+) ([\d.]+)"/.exec(xml);
+  const vbW = Number(view?.[1] ?? width);
+  const vbH = Number(view?.[2] ?? width);
+  const height = Math.max(1, Math.round(width * (vbH / vbW)));
+  const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+    const next = new Image();
+    next.onload = () => resolve(next);
+    next.onerror = () => reject(new Error("Logo missing"));
+    next.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(xml)}`;
+  });
+  const canvas = document.createElement("canvas");
+  const scale = 3;
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("Logo missing");
+  ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    canvas.toBlob((blob) => {
+      if (!blob) reject(new Error("Logo missing"));
+      else void blob.arrayBuffer().then(resolve, reject);
+    }, "image/png");
+  });
+  return { bytes, width, height };
+}
+
+function tableNumber(value: unknown, unit: "percent" | "sf" | "money" | "count", key: string) {
+  if (typeof value !== "number" || !Number.isFinite(value)) return "-";
+  if (unit === "count" || key === "saleCount") return Math.round(value).toLocaleString("en-US");
+  if (unit === "percent") return `${value.toFixed(1)}%`;
+  if (unit === "money") {
+    if (key === "rent" || key === "direct") return `$${value.toFixed(2)}`;
+    return `$${value.toLocaleString("en-US", { maximumFractionDigits: value >= 20 ? 0 : 2 })}`;
+  }
+  return Math.round(value).toLocaleString("en-US");
+}
+
+async function exportChartPdf(
+  node: HTMLElement,
+  title: string,
+  caption: string,
+  range: string,
+  legend: { key: string; name: string; color: string; unit: "percent" | "sf" | "money" | "count" }[],
+  rows: Record<string, string | number | null>[],
+  preparedBy: string,
+) {
   const svg = node.querySelector("svg");
   if (!svg) throw new Error("No chart");
   const box = svg.getBoundingClientRect();
@@ -182,53 +243,158 @@ async function exportChartPdf(node: HTMLElement, title: string, caption: string,
   });
   const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
   const doc = await PDFDocument.create();
-  const page = doc.addPage([612, 792]);
+  const pageW = 792;
+  const pageH = 612;
+  const page = doc.addPage([pageW, pageH]);
   const font = await doc.embedFont(StandardFonts.Helvetica);
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const ink = rgb(0.12, 0.12, 0.13);
-  const muted = rgb(0.38, 0.38, 0.42);
-  const crimson = rgb(0.59, 0, 0.18);
+  const muted = rgb(0.35, 0.38, 0.44);
+  const crimson = rgb(0.8, 0.09, 0.25);
+  const navy = rgb(0.1, 0.16, 0.28);
   const white = rgb(1, 1, 1);
+  const mist = rgb(0.82, 0.86, 0.91);
   const picture = await doc.embedPng(png);
-  page.drawRectangle({ x: 0, y: 742, width: 612, height: 50, color: crimson });
-  page.drawText("LEE & ASSOCIATES", { x: 48, y: 764, size: 11, font: bold, color: white });
-  page.drawText("Market Analytics", { x: 48, y: 750, size: 9, font, color: white });
-  page.drawText(pdfSafe(title).slice(0, 64) || "Chart", { x: 48, y: 700, size: 20, font: bold, color: ink });
-  const subtitle = [caption, range].map(pdfSafe).filter(Boolean).join("   ");
-  if (subtitle) page.drawText(subtitle.slice(0, 90), { x: 48, y: 678, size: 11, font, color: muted });
-  let x = 48;
-  let y = 652;
-  for (const item of legend) {
-    const label = pdfSafe(item.name).slice(0, 32);
-    const width = font.widthOfTextAtSize(label, 9) + 22;
-    if (x + width > 564) {
-      x = 48;
-      y -= 16;
+  const stamped = new Date().toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric" });
+  const headerH = 86;
+  const slashTop = 508;
+  const slashBottom = 610;
+  page.drawRectangle({ x: 0, y: pageH - headerH, width: pageW, height: headerH, color: navy });
+  page.drawSvgPath(`M ${slashTop - 11},0 L ${slashTop},0 L ${slashBottom},${headerH} L ${slashBottom - 11},${headerH} Z`, { x: 0, y: pageH, color: crimson });
+  page.drawSvgPath(`M ${slashTop},0 L ${pageW},0 L ${pageW},${headerH} L ${slashBottom},${headerH} Z`, { x: 0, y: pageH, color: white });
+  const safeTitle = pdfFit(title, bold, 18, slashTop - 56) || "Chart";
+  page.drawText(safeTitle, { x: 28, y: pageH - 34, size: 18, font: bold, color: white });
+  const span = pdfFit(range.replace(/[–—]/g, " to "), font, 10, slashTop - 56);
+  if (span) page.drawText(span, { x: 28, y: pageH - 52, size: 10, font, color: mist });
+  const description = caption ? pdfFit(`Description: ${caption.replace(/[·•]/g, "|")}`, font, 9, slashTop - 56) : "";
+  if (description) page.drawText(description, { x: 28, y: pageH - 70, size: 9, font, color: mist });
+  try {
+    const logo = await rasterSvg("/lee-logo.svg", 140);
+    const logoImage = await doc.embedPng(logo.bytes);
+    page.drawImage(logoImage, {
+      x: pageW - 18 - logo.width,
+      y: pageH - (headerH + logo.height) / 2,
+      width: logo.width,
+      height: logo.height,
+    });
+  } catch {
+    page.drawText("LEE & ASSOCIATES", { x: pageW - 168, y: pageH - 48, size: 8, font: bold, color: crimson });
+  }
+  const metaY = pageH - headerH - 18;
+  const byline = pdfFit(`Prepared By: ${preparedBy}`, font, 9, 280);
+  page.drawText(byline, { x: 28, y: metaY, size: 9, font, color: ink });
+  page.drawText("Prepared For:", { x: 340, y: metaY, size: 9, font, color: ink });
+  const dateLine = `Date: ${stamped}`;
+  page.drawText(dateLine, { x: pageW - 28 - font.widthOfTextAtSize(dateLine, 9), y: metaY, size: 9, font, color: ink });
+  page.drawRectangle({ x: 28, y: metaY - 8, width: pageW - 56, height: 0.6, color: rgb(0.86, 0.87, 0.9) });
+
+  const pieces = legend.map((item) => {
+    const label = pdfSafe(item.name).slice(0, 28);
+    return { ...item, label, width: font.widthOfTextAtSize(label, 8) + 18 };
+  });
+  const rowsFit = rows.length > 0 && rows.length <= 16 && pieces.length > 0 && pieces.length <= 8;
+  const legendTop = metaY - 26;
+  let legendX = 28;
+  let legendY = legendTop;
+  const legendWidth = pieces.reduce((sum, item) => sum + item.width, 0);
+  if (legendWidth <= pageW - 56) legendX = (pageW - legendWidth) / 2;
+  for (const item of pieces) {
+    if (legendX + item.width > pageW - 24) {
+      legendX = 28;
+      legendY -= 14;
     }
     const color = item.color.replace("#", "");
     const value = Number.parseInt(color.length === 6 ? color : "888888", 16);
+    const swatch = Number.isFinite(value) ? value : 0x888888;
     page.drawRectangle({
-      x,
-      y,
+      x: legendX,
+      y: legendY,
       width: 8,
       height: 8,
-      color: rgb(((value >> 16) & 255) / 255, ((value >> 8) & 255) / 255, (value & 255) / 255),
+      color: rgb(((swatch >> 16) & 255) / 255, ((swatch >> 8) & 255) / 255, (swatch & 255) / 255),
     });
-    page.drawText(label, { x: x + 12, y, size: 9, font, color: ink });
-    x += width;
+    page.drawText(item.label, { x: legendX + 12, y: legendY, size: 8, font, color: ink });
+    legendX += item.width;
   }
-  const maxTop = y - 28;
-  const maxHeight = maxTop - 72;
-  const maxWidth = 516;
+
+  const footerTop = 42;
+  const tableHead = 16;
+  const tableRow = 13;
+  const tableH = rowsFit ? tableHead + pieces.length * tableRow : 0;
+  const tableGap = rowsFit ? 10 : 0;
+  const chartBottom = footerTop + tableH + tableGap + 8;
+  const chartTop = legendY - 12;
+  const maxHeight = chartTop - chartBottom;
+  const maxWidth = pageW - 48;
   let drawW = maxWidth;
   let drawH = maxWidth * (box.height / box.width);
   if (drawH > maxHeight) {
     drawH = maxHeight;
     drawW = maxHeight * (box.width / box.height);
   }
-  page.drawImage(picture, { x: (612 - drawW) / 2, y: 72 + (maxHeight - drawH) / 2, width: drawW, height: drawH });
-  const stamped = new Date().toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-  page.drawText(pdfSafe(`Lee Hub  ·  ${stamped}  ·  For presentation use`), { x: 48, y: 40, size: 9, font, color: muted });
+  page.drawImage(picture, {
+    x: (pageW - drawW) / 2,
+    y: chartBottom + (maxHeight - drawH) / 2,
+    width: drawW,
+    height: drawH,
+  });
+
+  if (rowsFit) {
+    const left = 18;
+    const width = pageW - 36;
+    const longest = Math.max(...pieces.map((item) => bold.widthOfTextAtSize(pdfSafe(item.name), 7)), 48);
+    const nameW = Math.min(118, Math.max(72, longest + 12));
+    const colW = (width - nameW) / rows.length;
+    const top = footerTop + tableH;
+    page.drawRectangle({ x: left, y: top - tableHead, width, height: tableHead, color: navy });
+    rows.forEach((row, index) => {
+      const label = pdfFit(String(row.label ?? ""), font, 6.5, colW - 3);
+      const textW = font.widthOfTextAtSize(label, 6.5);
+      page.drawText(label, {
+        x: left + nameW + index * colW + Math.max(1, (colW - textW) / 2),
+        y: top - tableHead + 5,
+        size: 6.5,
+        font,
+        color: white,
+      });
+    });
+    pieces.forEach((item, index) => {
+      const y = top - tableHead - (index + 1) * tableRow;
+      page.drawRectangle({ x: left, y, width: nameW, height: tableRow, color: navy });
+      if (index % 2 === 1) page.drawRectangle({ x: left + nameW, y, width: width - nameW, height: tableRow, color: rgb(0.96, 0.965, 0.97) });
+      page.drawRectangle({ x: left + nameW, y: y + tableRow - 0.4, width: width - nameW, height: 0.4, color: rgb(0.86, 0.87, 0.9) });
+      page.drawText(pdfFit(item.name, bold, 7, nameW - 10), { x: left + 6, y: y + 3.5, size: 7, font: bold, color: white });
+      const size = colW < 46 ? 6 : 6.5;
+      rows.forEach((row, column) => {
+        const text = pdfFit(tableNumber(row[item.key], item.unit, item.key), font, size, colW - 4);
+        const textW = font.widthOfTextAtSize(text, size);
+        page.drawText(text, { x: left + nameW + column * colW + colW - 3 - textW, y: y + 3.5, size, font, color: ink });
+      });
+    });
+  }
+
+  const steps = 90;
+  for (let index = 0; index < steps; index += 1) {
+    const t = index / (steps - 1);
+    page.drawRectangle({
+      x: (pageW / steps) * index,
+      y: 30,
+      width: pageW / steps + 0.6,
+      height: 7,
+      color: rgb(0.8 * (1 - t) + 0.08 * t, 0.09 * (1 - t) + 0.09 * t, 0.25 * (1 - t) + 0.14 * t),
+    });
+  }
+  try {
+    const mark = await rasterSvg("/lee-mark.svg", 26, "0 0 74 50");
+    const markImage = await doc.embedPng(mark.bytes);
+    page.drawImage(markImage, { x: 16, y: 4, width: mark.width, height: mark.height });
+  } catch {
+    page.drawText("LA", { x: 18, y: 10, size: 11, font: bold, color: crimson });
+  }
+  page.drawText("Lee & Associates", { x: 50, y: 12, size: 8, font, color: muted });
+  const footerRight = "Commercial Real Estate Services";
+  page.drawText(footerRight, { x: pageW - 18 - font.widthOfTextAtSize(footerRight, 8), y: 12, size: 8, font, color: muted });
+
   const bytes = await doc.save();
   const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
   const url = URL.createObjectURL(blob);
@@ -916,13 +1082,18 @@ function TimeChart({
   unit?: "percent" | "sf" | "money" | "count";
   right?: "percent" | "sf" | "money" | "count";
 }) {
-  const legend = [...bars, ...lines].map((item) => ({ name: item.name, color: item.color }));
+  const legend = [...bars, ...lines].map((item) => ({
+    key: item.key,
+    name: item.name,
+    color: item.color,
+    unit: (item.axis === "right" ? right : unit) ?? unit,
+  }));
   const place = useContext(ChartPlace);
   const first = String(rows[0]?.label ?? "");
   const last = String(rows[rows.length - 1]?.label ?? "");
   const range = first && last && first !== last ? `${first} – ${last}` : first;
   return (
-    <ChartCard title={title} caption={place === "Industrial" ? "Industrial" : `${place} · Industrial`} range={range} legend={legend}>
+    <ChartCard title={title} caption={place === "Industrial" ? "Industrial" : `${place} · Industrial`} range={range} legend={legend} rows={rows}>
       <ResponsiveContainer width="100%" height="100%">
         <ComposedChart data={rows} margin={{ left: 4, right: right ? 4 : 8, top: 8 }}>
           <CartesianGrid stroke="#e5e5ea" vertical={false} />
