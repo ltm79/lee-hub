@@ -3,6 +3,8 @@ import { FileDown } from "lucide-react";
 import { readDealGrid } from "@/lib/market.share.deals";
 import { listShare, replaceShare } from "@/lib/market.share.functions";
 import {
+  collapsePaste,
+  collapseShare,
   firmColor,
   isLee,
   periodRows,
@@ -76,7 +78,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
   );
   const chosenYear = years.includes(year) ? year : (years[0] ?? new Date().getFullYear());
   const period = periodRows(rows ?? [], chosenMarket, chosenYear, span === "year" ? "year" : quarter);
-  const board = standings(period.rows);
+  const board = standings(collapseShare(period.rows));
   const lee = board.find((row) => isLee(row.firm));
   const totalSf = board.reduce((sum, row) => sum + row.squareFeet, 0);
   const totalDeals = board.reduce((sum, row) => sum + row.deals, 0);
@@ -144,9 +146,10 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       setNotice(parsed.error);
       return;
     }
-    setDraft(draftFrom(parsed.result.rows));
+    const rolled = collapsePaste(parsed.result.rows);
+    setDraft(draftFrom(rolled));
     const kind = parsed.result.mode === "sides" ? `${parsed.result.counted.toLocaleString()} sides` : `${parsed.result.counted.toLocaleString()} house rows`;
-    setNotice(`Tabulated ${kind} into ${parsed.result.rows.length} houses${parsed.result.skipped ? `. ${parsed.result.skipped} rows were skipped` : ""}. Change any total, then save.`);
+    setNotice(`Tabulated ${kind} into ${rolled.length} lines, including Other${parsed.result.skipped ? `. ${parsed.result.skipped} rows were skipped` : ""}. Change any total, then save.`);
   }
 
   async function exportPdf() {
@@ -303,7 +306,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           </div>
           <p className="border-t border-line px-4 py-3 text-xs leading-5 text-muted">
             {fromLeePro ? "Source: LeePro Analytics. " : ""}
-            {sf(totalSf)} SF across {totalDeals.toLocaleString()} sides. Ranked by square feet. Share is of the houses in this report. A deal is one side: a house on both sides counts as two deals, and the square feet are credited on each side.
+            {sf(totalSf)} SF across {totalDeals.toLocaleString()} sides. Ranked by square feet. Named houses are the majors. Every other house is included in Other. A deal is one side: a house on both sides counts as two deals, and the square feet are credited on each side.
           </p>
         </section>
       )}
@@ -312,7 +315,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
         <section className="mt-4 rounded-xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Build {periodName}</h2>
           <p className="mt-1 text-sm text-muted">
-            Upload the deal report. Each row is one transaction, and each brokerage on that row counts as a side, including both sides for the same house. The totals land here so you can change them before they go on the report.
+            Upload the deal report for {periodName}. Each brokerage on a row counts as a side. Major houses stay on their own line, and everyone else is totaled as Other. Change the totals before they go on the report.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <input

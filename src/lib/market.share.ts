@@ -24,15 +24,75 @@ const FIRM_COLORS: [RegExp, string][] = [
   [/^cbre\b/i, "#2f6fe0"],
   [/^cushman\b/i, "#2f9e62"],
   [/^daum\b/i, "#8a8a8a"],
-  [/newmark frank/i, "#1a6b74"],
-  [/^newmark\b/i, "#5c7c8a"],
+  [/newmark/i, "#1a6b74"],
   [/kidder/i, "#243056"],
+  [/voit/i, "#6b4c7a"],
+  [/^nai\b/i, "#b86e00"],
+  [/^other$/i, "#8e8e93"],
 ];
 
 const FALLBACK = ["#6b4c7a", "#b86e00", "#3d4c6b", "#8a5a2b", "#9a4d4d"];
 
 export function isLee(firm: string) {
   return /^lee\b/i.test(firm.trim());
+}
+
+export const MAJOR_HOUSES: { test: RegExp; name: string }[] = [
+  { test: /^lee\b/i, name: "Lee & Associates" },
+  { test: /\bjll\b|jones lang/i, name: "JLL" },
+  { test: /\bcbre\b/i, name: "CBRE" },
+  { test: /colliers/i, name: "Colliers" },
+  { test: /cushman/i, name: "Cushman & Wakefield" },
+  { test: /\bdaum\b/i, name: "Daum" },
+  { test: /newmark|ngkf/i, name: "Newmark" },
+  { test: /kidder/i, name: "Kidder Mathews" },
+  { test: /\bvoit\b/i, name: "Voit" },
+  { test: /\bnai\b/i, name: "NAI Capital" },
+  { test: /savills/i, name: "Savills" },
+  { test: /avison/i, name: "Avison Young" },
+  { test: /transwestern/i, name: "Transwestern" },
+];
+
+export function majorName(firm: string) {
+  const trimmed = firm.trim();
+  if (!trimmed || /^other$/i.test(trimmed)) return /^other$/i.test(trimmed) ? "Other" : null;
+  return MAJOR_HOUSES.find((house) => house.test.test(trimmed))?.name ?? null;
+}
+
+export function collapsePaste(rows: SharePaste[]): SharePaste[] {
+  const grouped = new Map<string, SharePaste>();
+  for (const row of rows) {
+    const firm = majorName(row.firm) ?? "Other";
+    const existing = grouped.get(firm);
+    if (!existing) grouped.set(firm, { firm, squareFeet: row.squareFeet, deals: row.deals });
+    else {
+      existing.squareFeet += row.squareFeet;
+      existing.deals += row.deals;
+    }
+  }
+  return [...grouped.values()].filter((row) => row.squareFeet > 0 || row.deals > 0);
+}
+
+export function collapseShare(rows: ShareRow[]): ShareRow[] {
+  if (!rows.length) return [];
+  const sample = rows[0];
+  if (!sample) return [];
+  const grouped = new Map<string, ShareRow>();
+  for (const row of rows) {
+    const firm = majorName(row.firm) ?? "Other";
+    const existing = grouped.get(firm);
+    if (!existing) {
+      grouped.set(firm, {
+        ...row,
+        id: `${row.market}-${row.year}-${row.quarter}-${firm.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`,
+        firm,
+      });
+      continue;
+    }
+    existing.squareFeet += row.squareFeet;
+    existing.deals += row.deals;
+  }
+  return [...grouped.values()].filter((row) => row.squareFeet > 0 || row.deals > 0);
 }
 
 export function firmColor(firm: string, index = 0) {
