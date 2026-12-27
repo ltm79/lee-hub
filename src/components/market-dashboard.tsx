@@ -17,6 +17,7 @@ import { listMarket } from "@/lib/market.functions";
 import {
   absorptionContributors,
   absorptionRead,
+  change,
   compactSf,
   deltaTone,
   dollars,
@@ -30,6 +31,8 @@ import {
   priorPeriod,
   quarterName,
   rent,
+  rentGrowth,
+  rentGrowthPlaces,
   resolveSeries,
 } from "@/lib/market.metrics";
 import { SUBMARKETS } from "@/lib/market.places";
@@ -687,7 +690,19 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             </>
           ) : null}
           {tab === "Rent" ? (
-            <TimeChart title="Asking and direct rent" rows={visibleCharts} unit="money" lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} />
+            <div className="grid gap-4 lg:col-span-2">
+              <TimeChart title="Asking and direct rent" rows={visibleCharts} unit="money" lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} />
+              <RentGrowthPanel
+                current={chosenPeriod}
+                priorQ={priorQ}
+                priorY={priorY}
+                history={series.points}
+                rows={rows ?? []}
+                market={chosenMarket}
+                submarket={chosenSub}
+                city={chosenCity}
+              />
+            </div>
           ) : null}
           {tab === "Leasing" ? (
             <div className="grid gap-4 lg:col-span-2">
@@ -952,7 +967,9 @@ function quarterStory(current: MarketPoint, priorQ: MarketPoint | null, priorY: 
   if (current.askingRent != null) {
     const fromQ = priorQ?.askingRent == null ? "" : ` from ${rent(priorQ.askingRent)} last quarter`;
     const fromY = priorY?.askingRent == null ? "" : `${fromQ ? " and" : " from"} ${rent(priorY.askingRent)} a year ago`;
-    lines.push(`Asking rent is ${rent(current.askingRent)} NNN${fromQ}${fromY}.`);
+    const yearPace = change(current.askingRent, priorY?.askingRent ?? null);
+    const pace = yearPace == null ? "" : Math.abs(yearPace) < 0.05 ? ", flat on the year" : `, ${yearPace > 0 ? "up" : "down"} ${Math.abs(yearPace).toFixed(1)}% on the year`;
+    lines.push(`Asking rent is ${rent(current.askingRent)} NNN${fromQ}${fromY}${pace}.`);
   }
   const coveredDeliveries = read.lines.some((line) => line.includes("delivered") || line.startsWith("Deliveries"));
   if (coveredDeliveries) {
@@ -1063,6 +1080,106 @@ function VacancyAnalysis({ rows, span, year, quarter }: { rows: MarketPoint[]; s
         </section>
       ) : null}
     </div>
+  );
+}
+
+function RentGrowthPanel({
+  current,
+  priorQ,
+  priorY,
+  history,
+  rows,
+  market,
+  submarket,
+  city,
+}: {
+  current: MarketPoint;
+  priorQ: MarketPoint | null;
+  priorY: MarketPoint | null;
+  history: MarketPoint[];
+  rows: MarketPoint[];
+  market: string;
+  submarket: string;
+  city: string;
+}) {
+  const pace = rentGrowth(current, priorQ, priorY, history);
+  const places = rentGrowthPlaces(rows, market, submarket, city, current.year, current.quarter);
+  if (pace.asking == null && !places.length) return null;
+  const ranked = places.filter((place) => place.yoyPct != null);
+  const fastest = ranked[0];
+  const slowest = ranked.length > 1 ? ranked[ranked.length - 1] : undefined;
+  const peak = Math.max(1, ...ranked.map((place) => Math.abs(place.yoyPct ?? 0)));
+  const yoyLabel = pace.yoy == null || pace.yoyPct == null
+    ? "—"
+    : `${pace.yoy > 0 ? "+" : pace.yoy < 0 ? "-" : ""}$${Math.abs(pace.yoy).toFixed(2)} · ${pace.yoyPct > 0 ? "+" : ""}${pace.yoyPct.toFixed(1)}%`;
+  const stats = [
+    pace.asking == null ? null : ["Asking NNN", rent(pace.asking), "text-ink"],
+    pace.yoy == null ? null : ["Vs a year ago", yoyLabel, pace.yoy > 0.005 ? "text-teal" : pace.yoy < -0.005 ? "text-deep" : "text-ink"],
+    pace.quarterPace == null ? null : ["If the quarter held", `${pace.quarterPace > 0 ? "+" : ""}${pace.quarterPace.toFixed(1)}% a year`, pace.quarterPace > 0.5 ? "text-teal" : pace.quarterPace < -0.5 ? "text-deep" : "text-ink"],
+    pace.cagr == null || pace.cagrFrom == null ? null : [`Since ${pace.cagrFrom}`, `${pace.cagr > 0 ? "+" : ""}${pace.cagr.toFixed(1)}% a year`, pace.cagr > 0.5 ? "text-teal" : pace.cagr < -0.5 ? "text-deep" : "text-ink"],
+    pace.direct == null ? null : ["Direct rent", rent(pace.direct), "text-ink"],
+    pace.spread == null ? null : [pace.spread >= 0 ? "Asking above direct" : "Direct above asking", rent(Math.abs(pace.spread)), "text-ink"],
+  ].filter((item): item is [string, string, string] => item != null);
+  return (
+    <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
+      <h2 className="text-sm font-semibold text-ink">Rent growth in {periodLabel(current.year, current.quarter)}</h2>
+      {fastest && slowest && fastest.name !== slowest.name ? (
+        <p className="mt-2 text-sm leading-6 text-ink-soft">
+          {fastest.name} { (fastest.yoyPct ?? 0) >= 0 ? `is up the most, ${fastest.yoyPct!.toFixed(1)}%` : `gave back the least, down ${Math.abs(fastest.yoyPct!).toFixed(1)}%` } on the year.
+          {" "}
+          {slowest.name} { (slowest.yoyPct ?? 0) >= 0 ? `grew the least, up ${slowest.yoyPct!.toFixed(1)}%` : `is the softest, down ${Math.abs(slowest.yoyPct!).toFixed(1)}%` }.
+        </p>
+      ) : null}
+      <div className="mt-3 grid gap-2">
+        {pace.lines.map((line) => (
+          <p key={line} className="text-sm leading-6 text-ink-soft">{line}</p>
+        ))}
+      </div>
+      {stats.length ? (
+        <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {stats.map(([label, value, tone]) => (
+            <div key={label} className="rounded-lg bg-paper px-3 py-2">
+              <p className="text-[10px] font-medium uppercase tracking-wide text-muted">{label}</p>
+              <p className={`mt-1 text-lg font-semibold tabular-nums ${tone}`}>{value}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      {places.length ? (
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[36rem] text-left text-sm">
+            <thead className="text-[11px] uppercase tracking-wide text-muted">
+              <tr>
+                {["Place", "Asking NNN", "Vs year ago", "", "Direct", "Gap"].map((label) => (
+                  <th key={label || "bar"} className="px-3 py-2 font-medium">{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {places.map((place) => (
+                <tr key={place.name} className="border-t border-line">
+                  <td className="px-3 py-2 font-medium text-ink">{place.name}</td>
+                  <td className="px-3 py-2 tabular-nums">{rent(place.asking)}</td>
+                  <td className={`px-3 py-2 tabular-nums ${place.yoyPct == null ? "text-muted" : place.yoyPct > 0.5 ? "text-teal" : place.yoyPct < -0.5 ? "text-deep" : "text-muted"}`}>
+                    {place.yoyPct == null ? "—" : `${place.yoyPct > 0 ? "+" : ""}${place.yoyPct.toFixed(1)}%`}
+                  </td>
+                  <td className="w-28 px-3 py-2">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-paper">
+                      <div
+                        className={`h-full rounded-full ${(place.yoyPct ?? 0) < 0 ? "bg-deep" : "bg-teal"}`}
+                        style={{ width: `${place.yoyPct == null ? 0 : Math.min(100, (Math.abs(place.yoyPct) / peak) * 100)}%` }}
+                      />
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 tabular-nums text-ink-soft">{rent(place.direct)}</td>
+                  <td className="px-3 py-2 tabular-nums text-ink-soft">{place.spread == null ? "—" : rent(place.spread)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

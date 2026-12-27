@@ -229,6 +229,142 @@ export function absorptionContributors(
     .sort((a, b) => (b.absorption ?? Number.NEGATIVE_INFINITY) - (a.absorption ?? Number.NEGATIVE_INFINITY));
 }
 
+export type RentPace = {
+  asking: number | null;
+  direct: number | null;
+  spread: number | null;
+  qoq: number | null;
+  yoy: number | null;
+  yoyPct: number | null;
+  quarterPace: number | null;
+  directYoyPct: number | null;
+  spreadYoy: number | null;
+  cagr: number | null;
+  cagrYears: number | null;
+  cagrFrom: string | null;
+  lines: string[];
+};
+
+function yearsBetween(from: { year: number; quarter: number }, to: { year: number; quarter: number }) {
+  return (to.year * 4 + (to.quarter - 1) - (from.year * 4 + (from.quarter - 1))) / 4;
+}
+
+function rentAnchor(current: MarketPoint, history: MarketPoint[]) {
+  const now = periodKey(current.year, current.quarter);
+  const scored = history
+    .filter((point) => point.askingRent != null && point.askingRent > 0 && periodKey(point.year, point.quarter) < now)
+    .map((point) => ({ point, years: yearsBetween(point, current) }))
+    .filter((item) => item.years >= 2);
+  return scored.sort((a, b) => Math.abs(a.years - 3) - Math.abs(b.years - 3))[0] ?? null;
+}
+
+export function rentGrowth(current: MarketPoint, priorQ: MarketPoint | null, priorY: MarketPoint | null, history: MarketPoint[]): RentPace {
+  const asking = current.askingRent;
+  const direct = current.directRent;
+  const spread = asking != null && direct != null ? asking - direct : null;
+  const qoq = asking != null && priorQ?.askingRent != null ? asking - priorQ.askingRent : null;
+  const yoy = asking != null && priorY?.askingRent != null ? asking - priorY.askingRent : null;
+  const yoyPct = change(asking, priorY?.askingRent ?? null);
+  const qoqPct = change(asking, priorQ?.askingRent ?? null);
+  const quarterPace = qoqPct != null && Math.abs(qoqPct) <= 8 ? (Math.pow(1 + qoqPct / 100, 4) - 1) * 100 : null;
+  const directYoyPct = change(direct, priorY?.directRent ?? null);
+  const priorSpread = priorY?.askingRent != null && priorY.directRent != null ? priorY.askingRent - priorY.directRent : null;
+  const spreadYoy = spread != null && priorSpread != null ? spread - priorSpread : null;
+  const anchor = asking != null && asking > 0 ? rentAnchor(current, history) : null;
+  const cagr = anchor?.point.askingRent ? (Math.pow(asking! / anchor.point.askingRent, 1 / anchor.years) - 1) * 100 : null;
+  const cagrYears = anchor?.years ?? null;
+  const cagrFrom = anchor ? periodLabel(anchor.point.year, anchor.point.quarter) : null;
+  const lines: string[] = [];
+
+  if (asking != null && yoy != null && yoyPct != null) {
+    const dir = yoy > 0.005 ? "up" : yoy < -0.005 ? "down" : "unchanged";
+    const moved = dir === "unchanged" ? "unchanged from a year ago" : `${dir} ${rent(Math.abs(yoy))} (${Math.abs(yoyPct).toFixed(1)}%) from a year ago`;
+    const quarter = qoq == null ? "" : Math.abs(qoq) < 0.005 ? " Last quarter was flat." : qoq > 0 ? ` Last quarter added ${rent(qoq)}.` : ` Last quarter gave back ${rent(Math.abs(qoq))}.`;
+    const pace = quarterPace == null || Math.abs(quarterPace - yoyPct) < 4
+      ? ""
+      : quarterPace > yoyPct
+        ? ` If that quarter repeated, rent would run about ${quarterPace.toFixed(1)}% a year, faster than the past year.`
+        : ` If that quarter repeated, rent would run about ${quarterPace.toFixed(1)}% a year, slower than the past year.`;
+    lines.push(`Asking rent is ${rent(asking)} NNN, ${moved}.${quarter}${pace}`);
+  } else if (asking != null) {
+    lines.push(`Asking rent is ${rent(asking)} NNN. There is no matching quarter a year ago, so the growth rate is not comparable yet.`);
+  }
+
+  if (asking != null && direct != null && spread != null) {
+    const directBit = directYoyPct == null ? "" : ` Direct rent is ${directYoyPct >= 0 ? "up" : "down"} ${Math.abs(directYoyPct).toFixed(1)}% over the same year.`;
+    const gapBit = spreadYoy == null || Math.abs(spreadYoy) < 0.005
+      ? spreadYoy == null ? "" : " The gap is about the same as a year ago."
+      : spreadYoy > 0
+        ? ` The gap widened by ${rent(spreadYoy)} from a year ago.`
+        : ` The gap narrowed by ${rent(Math.abs(spreadYoy))} from a year ago.`;
+    lines.push(`Asking sits ${rent(Math.abs(spread))} ${spread >= 0 ? "above" : "below"} direct.${directBit}${gapBit}`);
+  }
+
+  const vacancyYoy = current.vacancyRate != null && priorY?.vacancyRate != null ? current.vacancyRate - priorY.vacancyRate : null;
+  if (yoyPct != null && vacancyYoy != null && (Math.abs(yoyPct) >= 1 || Math.abs(vacancyYoy) >= 0.3)) {
+    if (yoyPct > 1 && vacancyYoy < -0.3) lines.push("Rent rose while vacancy tightened.");
+    else if (yoyPct > 1 && vacancyYoy > 0.3) lines.push("Asking rent rose even as vacancy loosened. Newer buildings can hold the average up after older product stops getting its ask.");
+    else if (yoyPct < -1 && vacancyYoy > 0.3) lines.push("Asking rent came down as vacancy rose.");
+    else if (yoyPct < -1 && vacancyYoy < -0.3) lines.push("Asking rent eased even though vacancy tightened.");
+  }
+
+  if (cagr != null && cagrFrom && cagrYears != null) {
+    const span = Math.abs(cagrYears - 3) < 0.2 ? "three years" : `${cagrYears.toFixed(1)} years`;
+    lines.push(`Since ${cagrFrom}, asking rent has compounded about ${Math.abs(cagr).toFixed(1)}% a year, over ${span}${cagr < 0 ? ", downward" : ""}.`);
+  }
+
+  return { asking, direct, spread, qoq, yoy, yoyPct, quarterPace, directYoyPct, spreadYoy, cagr, cagrYears, cagrFrom, lines };
+}
+
+export type RentPlace = {
+  name: string;
+  asking: number | null;
+  yoy: number | null;
+  yoyPct: number | null;
+  direct: number | null;
+  spread: number | null;
+};
+
+export function rentGrowthPlaces(
+  rows: MarketPoint[],
+  market: string,
+  submarket: string,
+  city: string,
+  year: number,
+  quarter: number,
+): RentPlace[] {
+  if (!market || city) return [];
+  const period = rows.filter((row) => row.market === market && row.year === year && row.quarter === quarter);
+  const places = submarket
+    ? period.filter((row) => row.submarket === submarket && row.city)
+    : period.some((row) => row.city)
+      ? period.filter((row) => row.city)
+      : period.filter((row) => row.submarket && !row.city);
+  return places
+    .map((row) => {
+      const ago = rows.find(
+        (prior) =>
+          prior.market === row.market &&
+          prior.submarket === row.submarket &&
+          prior.city === row.city &&
+          prior.year === year - 1 &&
+          prior.quarter === quarter,
+      );
+      const asking = row.askingRent;
+      const direct = row.directRent;
+      return {
+        name: row.city && row.submarket && !submarket ? `${row.city} · ${row.submarket}` : row.city || row.submarket,
+        asking,
+        yoy: asking != null && ago?.askingRent != null ? asking - ago.askingRent : null,
+        yoyPct: change(asking, ago?.askingRent ?? null),
+        direct,
+        spread: asking != null && direct != null ? asking - direct : null,
+      };
+    })
+    .filter((row) => row.name && row.asking != null)
+    .sort((a, b) => (b.yoyPct ?? Number.NEGATIVE_INFINITY) - (a.yoyPct ?? Number.NEGATIVE_INFINITY));
+}
+
 export function change(current: number | null, prior: number | null) {
   if (current == null || prior == null || prior === 0) return null;
   return ((current - prior) / Math.abs(prior)) * 100;
