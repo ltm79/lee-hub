@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { FileDown } from "lucide-react";
+import { readDealGrid } from "@/lib/market.share.deals";
 import { listShare, replaceShare } from "@/lib/market.share.functions";
 import {
   firmColor,
   isLee,
-  parseSharePaste,
   periodRows,
   standings,
+  type SharePaste,
   type ShareRow,
 } from "@/lib/market.share";
 
@@ -22,6 +23,17 @@ function ordinal(rank: number) {
   return `#${rank}`;
 }
 
+type DraftHouse = { key: string; firm: string; squareFeet: string; deals: string };
+
+function draftFrom(rows: SharePaste[]): DraftHouse[] {
+  return rows.map((row) => ({
+    key: crypto.randomUUID(),
+    firm: row.firm,
+    squareFeet: String(Math.round(row.squareFeet)),
+    deals: String(row.deals),
+  }));
+}
+
 export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; homeMarket?: string }) {
   const [rows, setRows] = useState<ShareRow[] | null>(null);
   const [error, setError] = useState("");
@@ -29,10 +41,11 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
   const [year, setYear] = useState(0);
   const [span, setSpan] = useState<"year" | "quarter">("year");
   const [quarter, setQuarter] = useState(1);
-  const [paste, setPaste] = useState("");
+  const [draft, setDraft] = useState<DraftHouse[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
+  const fileRef = useRef<HTMLInputElement>(null);
 
   function reload() {
     void listShare()
@@ -70,25 +83,70 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
   const periodName = span === "year" ? String(chosenYear) : `Q${quarter} ${chosenYear}`;
   const fromLeePro = board.length > 0 && board.every((row) => row.source === "leepro");
 
+  function clearDraft() {
+    setDraft(null);
+    setNotice("");
+  }
+
   async function savePeriod() {
-    const parsed = parseSharePaste(paste);
-    if (!parsed.ok) {
-      setNotice(parsed.error);
+    const incoming: { firm: string; squareFeet: number; deals: number }[] = [];
+    for (const row of draft ?? []) {
+      const firm = row.firm.trim();
+      if (!firm && !row.squareFeet.trim() && !row.deals.trim()) continue;
+      if (!firm || !row.squareFeet.trim() || !row.deals.trim()) {
+        setNotice("Each house needs a name, square feet, and a whole number of deals.");
+        return;
+      }
+      incoming.push({ firm, squareFeet: Number(row.squareFeet.replace(/[$,\s]/g, "")), deals: Number(row.deals.trim()) });
+    }
+    if (!incoming.length) {
+      setNotice("Add at least one house.");
       return;
+    }
+    if (incoming.some((row) => !Number.isFinite(row.squareFeet) || row.squareFeet < 0 || !Number.isInteger(row.deals) || row.deals < 0)) {
+      setNotice("Each house needs square feet and a whole number of deals.");
+      return;
+    }
+    const seen = new Set<string>();
+    for (const row of incoming) {
+      const key = row.firm.toLowerCase();
+      if (seen.has(key)) {
+        setNotice(`${row.firm} is listed twice. Combine them onto one line.`);
+        return;
+      }
+      seen.add(key);
     }
     setSaving(true);
     setNotice("");
     const result = await replaceShare({
-      data: { market: chosenMarket, year: chosenYear, quarter: span === "year" ? 0 : quarter, rows: parsed.rows },
+      data: { market: chosenMarket, year: chosenYear, quarter: span === "year" ? 0 : quarter, rows: incoming },
     }).catch(() => ({ ok: false as const, error: "Market share could not be saved." }));
     setSaving(false);
     if (!result.ok) {
       setNotice(result.error);
       return;
     }
-    setPaste("");
+    setDraft(null);
     setNotice(`Saved ${result.saved} houses for ${periodName}.`);
     reload();
+  }
+
+  async function onDealFile(file: File) {
+    const XLSX = await import("xlsx");
+    const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+    const sheet = book.Sheets[book.SheetNames[0] ?? ""];
+    if (!sheet) {
+      setNotice("That workbook has no sheet.");
+      return;
+    }
+    const parsed = readDealGrid(XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" }) as unknown[][]);
+    if (!parsed.ok) {
+      setNotice(parsed.error);
+      return;
+    }
+    setDraft(draftFrom(parsed.result.rows));
+    const kind = parsed.result.mode === "sides" ? `${parsed.result.counted.toLocaleString()} sides` : `${parsed.result.counted.toLocaleString()} house rows`;
+    setNotice(`Tabulated ${kind} into ${parsed.result.rows.length} houses${parsed.result.skipped ? `. ${parsed.result.skipped} rows were skipped` : ""}. Change any total, then save.`);
   }
 
   async function exportPdf() {
@@ -133,7 +191,10 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           Market
           <select
             value={chosenMarket}
-            onChange={(event) => setMarket(event.target.value)}
+            onChange={(event) => {
+              clearDraft();
+              setMarket(event.target.value);
+            }}
             className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink"
           >
             {(markets.length ? markets : [chosenMarket]).map((name) => (
@@ -145,7 +206,10 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           Show
           <select
             value={span}
-            onChange={(event) => setSpan(event.target.value === "quarter" ? "quarter" : "year")}
+            onChange={(event) => {
+              clearDraft();
+              setSpan(event.target.value === "quarter" ? "quarter" : "year");
+            }}
             className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink"
           >
             <option value="year">Year</option>
@@ -156,7 +220,10 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           Year
           <select
             value={chosenYear}
-            onChange={(event) => setYear(Number(event.target.value))}
+            onChange={(event) => {
+              clearDraft();
+              setYear(Number(event.target.value));
+            }}
             className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink"
           >
             {(years.length ? years : [chosenYear]).map((value) => (
@@ -169,7 +236,10 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           <select
             value={quarter}
             disabled={span === "year"}
-            onChange={(event) => setQuarter(Number(event.target.value))}
+            onChange={(event) => {
+              clearDraft();
+              setQuarter(Number(event.target.value));
+            }}
             className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink disabled:opacity-50"
           >
             {[1, 2, 3, 4].map((value) => (
@@ -240,30 +310,108 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
 
       {isAdmin ? (
         <section className="mt-4 rounded-xl border border-line bg-surface p-4 shadow-card">
-          <h2 className="text-sm font-semibold text-ink">
-            {span === "year" ? `Replace the ${chosenYear} annual report` : `Replace ${periodName}`}
-          </h2>
+          <h2 className="text-sm font-semibold text-ink">Build {periodName}</h2>
           <p className="mt-1 text-sm text-muted">
-            One house per line: name, square feet, deals. This replaces only {periodName} for {chosenMarket}.
+            Upload the deal report. Each row is one transaction, and each brokerage on that row counts as a side, including both sides for the same house. The totals land here so you can change them before they go on the report.
           </p>
-          <textarea
-            value={paste}
-            onChange={(event) => setPaste(event.target.value)}
-            rows={6}
-            placeholder={"JLL, 2741992, 18\nLee & Associates, 2022149, 160"}
-            className="mt-3 w-full rounded-lg border border-line bg-paper px-3 py-2 text-sm text-ink outline-none focus:border-deep"
-          />
           <div className="mt-3 flex flex-wrap items-center gap-3">
+            <input
+              ref={fileRef}
+              type="file"
+              accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="max-w-full text-sm text-ink file:mr-3 file:h-10 file:rounded-lg file:border-0 file:bg-ink file:px-4 file:text-sm file:font-semibold file:text-white"
+              onChange={(event) => {
+                const file = event.target.files?.[0];
+                if (file) void onDealFile(file);
+                event.target.value = "";
+              }}
+            />
             <button
               type="button"
-              disabled={saving}
-              onClick={() => void savePeriod()}
-              className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50"
+              onClick={() =>
+                setDraft(
+                  draftFrom(
+                    board.map((row) => ({ firm: row.firm, squareFeet: row.squareFeet, deals: row.deals })),
+                  ),
+                )
+              }
+              className="h-10 rounded-lg border border-line bg-paper px-4 text-sm font-medium text-ink"
             >
-              {saving ? "Saving…" : "Save this period"}
+              Edit saved totals
             </button>
-            {notice ? <p className="text-sm text-ink-soft">{notice}</p> : null}
           </div>
+          {draft ? (
+            <div className="mt-4 overflow-x-auto">
+              <table className="w-full min-w-[32rem] text-left text-sm">
+                <thead className="text-[11px] uppercase tracking-wide text-muted">
+                  <tr>
+                    {["Brokerage house", "Square feet", "Deals", ""].map((label) => (
+                      <th key={label || "remove"} className="px-2 py-2 font-medium">{label}</th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {draft.map((row) => (
+                    <tr key={row.key} className="border-t border-line">
+                      <td className="px-2 py-2">
+                        <input
+                          value={row.firm}
+                          onChange={(event) => setDraft((current) => current?.map((item) => item.key === row.key ? { ...item, firm: event.target.value } : item) ?? null)}
+                          className="h-10 w-full rounded-lg border border-line bg-paper px-3 text-sm text-ink outline-none focus:border-deep"
+                        />
+                      </td>
+                      <td className="px-2 py-2">
+                        <input
+                          value={row.squareFeet}
+                          inputMode="numeric"
+                          onChange={(event) => setDraft((current) => current?.map((item) => item.key === row.key ? { ...item, squareFeet: event.target.value } : item) ?? null)}
+                          className="h-10 w-full rounded-lg border border-line bg-paper px-3 text-sm tabular-nums text-ink outline-none focus:border-deep"
+                        />
+                      </td>
+                      <td className="px-2 py-2">
+                        <input
+                          value={row.deals}
+                          inputMode="numeric"
+                          onChange={(event) => setDraft((current) => current?.map((item) => item.key === row.key ? { ...item, deals: event.target.value } : item) ?? null)}
+                          className="h-10 w-28 rounded-lg border border-line bg-paper px-3 text-sm tabular-nums text-ink outline-none focus:border-deep"
+                        />
+                      </td>
+                      <td className="px-2 py-2">
+                        <button
+                          type="button"
+                          onClick={() => setDraft((current) => current?.filter((item) => item.key !== row.key) ?? null)}
+                          className="text-sm text-muted hover:text-deep"
+                        >
+                          Remove
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <div className="mt-3 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setDraft((current) => [...(current ?? []), { key: crypto.randomUUID(), firm: "", squareFeet: "", deals: "" }])}
+                  className="h-10 rounded-lg border border-line px-4 text-sm font-medium text-ink"
+                >
+                  Add a house
+                </button>
+                <button
+                  type="button"
+                  disabled={saving}
+                  onClick={() => void savePeriod()}
+                  className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50"
+                >
+                  {saving ? "Saving…" : `Save ${periodName}`}
+                </button>
+                <button type="button" onClick={clearDraft} className="h-10 px-2 text-sm text-muted hover:text-ink">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          ) : null}
+          {notice ? <p className="mt-3 text-sm text-ink-soft">{notice}</p> : null}
         </section>
       ) : notice ? <p className="mt-3 text-sm text-ink-soft">{notice}</p> : null}
     </div>
