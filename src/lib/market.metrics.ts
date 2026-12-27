@@ -323,7 +323,36 @@ export type RentPlace = {
   yoyPct: number | null;
   direct: number | null;
   spread: number | null;
+  share: number | null;
+  /** How many dollars per square foot this place moved the inventory-weighted ask. */
+  contribution: number | null;
 };
+
+export type RentDrivers = {
+  samePlace: number | null;
+  mix: number | null;
+  cross: number | null;
+  lines: string[];
+};
+
+function rentChildren(rows: MarketPoint[], market: string, submarket: string, city: string, year: number, quarter: number) {
+  if (!market || city) return [];
+  const period = rows.filter((row) => row.market === market && row.year === year && row.quarter === quarter);
+  return submarket
+    ? period.filter((row) => row.submarket === submarket && row.city)
+    : period.some((row) => row.city)
+      ? period.filter((row) => row.city)
+      : period.filter((row) => row.submarket && !row.city);
+}
+
+function rentPlaceName(row: MarketPoint, submarket: string) {
+  return row.city && row.submarket && !submarket ? `${row.city} · ${row.submarket}` : row.city || row.submarket;
+}
+
+function signedRent(value: number) {
+  if (Math.abs(value) < 0.005) return "about flat";
+  return `${value > 0 ? "up" : "down"} ${rent(Math.abs(value))}`;
+}
 
 export function rentGrowthPlaces(
   rows: MarketPoint[],
@@ -333,13 +362,22 @@ export function rentGrowthPlaces(
   year: number,
   quarter: number,
 ): RentPlace[] {
-  if (!market || city) return [];
-  const period = rows.filter((row) => row.market === market && row.year === year && row.quarter === quarter);
-  const places = submarket
-    ? period.filter((row) => row.submarket === submarket && row.city)
-    : period.some((row) => row.city)
-      ? period.filter((row) => row.city)
-      : period.filter((row) => row.submarket && !row.city);
+  const places = rentChildren(rows, market, submarket, city, year, quarter);
+  const currentInventory = places.reduce((sum, row) => sum + (row.inventorySf != null && row.inventorySf > 0 ? row.inventorySf : 0), 0);
+  const paired = places.flatMap((row) => {
+    const ago = rows.find(
+      (prior) =>
+        prior.market === row.market &&
+        prior.submarket === row.submarket &&
+        prior.city === row.city &&
+        prior.year === year - 1 &&
+        prior.quarter === quarter,
+    );
+    if (row.askingRent == null || ago?.askingRent == null || !(row.inventorySf != null && row.inventorySf > 0) || !(ago.inventorySf != null && ago.inventorySf > 0)) return [];
+    return [{ row, ago }];
+  });
+  const oldInventory = paired.reduce((sum, item) => sum + (item.ago.inventorySf ?? 0), 0);
+  const newInventory = paired.reduce((sum, item) => sum + (item.row.inventorySf ?? 0), 0);
   return places
     .map((row) => {
       const ago = rows.find(
@@ -352,17 +390,115 @@ export function rentGrowthPlaces(
       );
       const asking = row.askingRent;
       const direct = row.directRent;
+      const match = paired.find((item) => item.row === row);
+      const contribution = match && oldInventory > 0 && newInventory > 0
+        ? ((match.row.inventorySf ?? 0) / newInventory) * (match.row.askingRent ?? 0) - ((match.ago.inventorySf ?? 0) / oldInventory) * (match.ago.askingRent ?? 0)
+        : null;
       return {
-        name: row.city && row.submarket && !submarket ? `${row.city} · ${row.submarket}` : row.city || row.submarket,
+        name: rentPlaceName(row, submarket),
         asking,
         yoy: asking != null && ago?.askingRent != null ? asking - ago.askingRent : null,
         yoyPct: change(asking, ago?.askingRent ?? null),
         direct,
         spread: asking != null && direct != null ? asking - direct : null,
+        share: currentInventory > 0 && row.inventorySf != null && row.inventorySf > 0 ? (row.inventorySf / currentInventory) * 100 : null,
+        contribution,
       };
     })
     .filter((row) => row.name && row.asking != null)
-    .sort((a, b) => (b.yoyPct ?? Number.NEGATIVE_INFINITY) - (a.yoyPct ?? Number.NEGATIVE_INFINITY));
+    .sort((a, b) => {
+      if (a.contribution == null && b.contribution == null) return (b.yoyPct ?? Number.NEGATIVE_INFINITY) - (a.yoyPct ?? Number.NEGATIVE_INFINITY);
+      if (a.contribution == null) return 1;
+      if (b.contribution == null) return -1;
+      return b.contribution - a.contribution;
+    });
+}
+
+export function rentGrowthDrivers(
+  current: MarketPoint,
+  priorY: MarketPoint | null,
+  rows: MarketPoint[],
+  market: string,
+  submarket: string,
+  city: string,
+): RentDrivers {
+  const places = rentChildren(rows, market, submarket, city, current.year, current.quarter);
+  const paired = places.flatMap((row) => {
+    const ago = rows.find(
+      (prior) =>
+        prior.market === row.market &&
+        prior.submarket === row.submarket &&
+        prior.city === row.city &&
+        prior.year === current.year - 1 &&
+        prior.quarter === current.quarter,
+    );
+    if (row.askingRent == null || ago?.askingRent == null || !(row.inventorySf != null && row.inventorySf > 0) || !(ago.inventorySf != null && ago.inventorySf > 0)) return [];
+    return [{ now: row.askingRent, then: ago.askingRent, inventory: row.inventorySf, agoInventory: ago.inventorySf }];
+  });
+  const oldInventory = paired.reduce((sum, item) => sum + item.agoInventory, 0);
+  const newInventory = paired.reduce((sum, item) => sum + item.inventory, 0);
+  let samePlace: number | null = null;
+  let mix: number | null = null;
+  let cross: number | null = null;
+  if (paired.length >= 2 && oldInventory > 0 && newInventory > 0) {
+    samePlace = 0;
+    mix = 0;
+    cross = 0;
+    for (const item of paired) {
+      const weightThen = item.agoInventory / oldInventory;
+      const weightNow = item.inventory / newInventory;
+      const rentChange = item.now - item.then;
+      const weightChange = weightNow - weightThen;
+      samePlace += weightThen * rentChange;
+      mix += item.then * weightChange;
+      cross += weightChange * rentChange;
+    }
+  }
+  const lines: string[] = [];
+  if (samePlace != null && mix != null && cross != null) {
+    if (Math.abs(mix) < 0.005 && Math.abs(samePlace) >= 0.005) {
+      lines.push(`The average moved ${signedRent(samePlace)} because the same places changed their ask. The mix of stock barely changed.`);
+    } else if (Math.abs(samePlace) < 0.005 && Math.abs(mix) >= 0.005) {
+      lines.push(
+        mix > 0
+          ? "Asks in the same places were about flat. The average rose because more of the stock now sits in higher-rent places."
+          : "Asks in the same places were about flat. The average fell because more of the stock now sits in lower-rent places.",
+      );
+    } else if (Math.abs(samePlace) >= 0.005 || Math.abs(mix) >= 0.005) {
+      const toward = mix > 0.005 ? ", toward higher-rent places" : mix < -0.005 ? ", toward lower-rent places" : "";
+      lines.push(`Same-place asks moved the average ${signedRent(samePlace)}. The mix of stock moved it ${signedRent(mix)}${toward}.`);
+    }
+    if (Math.abs(cross) >= 0.01) {
+      lines.push(`Places that both changed their ask and their share of the stock ${cross > 0 ? "added" : "took off"} another ${rent(Math.abs(cross))}.`);
+    }
+    const published = current.askingRent != null && priorY?.askingRent != null ? current.askingRent - priorY.askingRent : null;
+    const explained = samePlace + mix + cross;
+    if (published != null && Math.abs(published - explained) >= 0.02) {
+      lines.push(`The market print moved ${signedRent(published)}. The places underneath explain ${signedRent(explained)}. The rest is a missing year-ago rent, or a market total that is not a straight inventory weight.`);
+    }
+  }
+  const askingPace = change(current.askingRent, priorY?.askingRent ?? null);
+  const directPace = change(current.directRent, priorY?.directRent ?? null);
+  if (askingPace != null && directPace != null && askingPace - directPace >= 2) {
+    lines.push(`Asking rent grew ${askingPace.toFixed(1)}% and direct rent grew ${directPace.toFixed(1)}%. The extra is in the ask, not in direct deals.`);
+  } else if (askingPace != null && directPace != null && directPace - askingPace >= 2) {
+    lines.push(`Direct rent grew ${directPace.toFixed(1)}% while the ask grew ${askingPace.toFixed(1)}%. Signed direct deals are ahead of the sticker.`);
+  }
+  if (
+    askingPace != null &&
+    askingPace > 1 &&
+    current.completionsSf != null &&
+    current.inventorySf != null &&
+    current.inventorySf > 0 &&
+    current.completionsSf / current.inventorySf >= 0.008
+  ) {
+    lines.push(`Deliveries were ${((current.completionsSf / current.inventorySf) * 100).toFixed(1)}% of inventory. New buildings often list above the standing stock, and this sheet does not separate their rent.`);
+  }
+  const subletChange = current.subletSf != null && priorY?.subletSf != null ? current.subletSf - priorY.subletSf : null;
+  if (subletChange != null && subletChange > 1000 && (askingPace == null || askingPace < 4)) {
+    lines.push(`Sublet space grew by ${compactSf(subletChange)} over the year. That space competes with the direct ask.`);
+  }
+  return { samePlace, mix, cross, lines };
 }
 
 export function change(current: number | null, prior: number | null) {

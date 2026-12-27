@@ -32,6 +32,7 @@ import {
   quarterName,
   rent,
   rentGrowth,
+  rentGrowthDrivers,
   rentGrowthPlaces,
   resolveSeries,
 } from "@/lib/market.metrics";
@@ -1104,17 +1105,22 @@ function RentGrowthPanel({
 }) {
   const pace = rentGrowth(current, priorQ, priorY, history);
   const places = rentGrowthPlaces(rows, market, submarket, city, current.year, current.quarter);
+  const drivers = rentGrowthDrivers(current, priorY, rows, market, submarket, city);
   if (pace.asking == null && !places.length) return null;
-  const ranked = places.filter((place) => place.yoyPct != null);
-  const fastest = ranked[0];
-  const slowest = ranked.length > 1 ? ranked[ranked.length - 1] : undefined;
-  const peak = Math.max(1, ...ranked.map((place) => Math.abs(place.yoyPct ?? 0)));
+  const movers = places.filter((place) => place.contribution != null);
+  const addedMost = movers[0];
+  const draggedMost = movers.length > 1 ? movers[movers.length - 1] : undefined;
+  const percentLeader = [...places].filter((place) => place.yoyPct != null).sort((a, b) => (b.yoyPct ?? 0) - (a.yoyPct ?? 0))[0];
+  const peak = Math.max(0.01, ...movers.map((place) => Math.abs(place.contribution ?? 0)));
   const yoyLabel = pace.yoy == null || pace.yoyPct == null
     ? "—"
     : `${pace.yoy > 0 ? "+" : pace.yoy < 0 ? "-" : ""}$${Math.abs(pace.yoy).toFixed(2)} · ${pace.yoyPct > 0 ? "+" : ""}${pace.yoyPct.toFixed(1)}%`;
+  const moneyTone = (value: number | null) => (value == null || Math.abs(value) < 0.005 ? "text-ink" : value > 0 ? "text-teal" : "text-deep");
   const stats = [
     pace.asking == null ? null : ["Asking NNN", rent(pace.asking), "text-ink"],
-    pace.yoy == null ? null : ["Vs a year ago", yoyLabel, pace.yoy > 0.005 ? "text-teal" : pace.yoy < -0.005 ? "text-deep" : "text-ink"],
+    pace.yoy == null ? null : ["Vs a year ago", yoyLabel, moneyTone(pace.yoy)],
+    drivers.samePlace == null ? null : ["Same-place asks", `${drivers.samePlace > 0.005 ? "+" : drivers.samePlace < -0.005 ? "-" : ""}${rent(Math.abs(drivers.samePlace))}`, moneyTone(drivers.samePlace)],
+    drivers.mix == null ? null : ["Stock mix", `${drivers.mix > 0.005 ? "+" : drivers.mix < -0.005 ? "-" : ""}${rent(Math.abs(drivers.mix))}`, moneyTone(drivers.mix)],
     pace.quarterPace == null ? null : ["If the quarter held", `${pace.quarterPace > 0 ? "+" : ""}${pace.quarterPace.toFixed(1)}% a year`, pace.quarterPace > 0.5 ? "text-teal" : pace.quarterPace < -0.5 ? "text-deep" : "text-ink"],
     pace.cagr == null || pace.cagrFrom == null ? null : [`Since ${pace.cagrFrom}`, `${pace.cagr > 0 ? "+" : ""}${pace.cagr.toFixed(1)}% a year`, pace.cagr > 0.5 ? "text-teal" : pace.cagr < -0.5 ? "text-deep" : "text-ink"],
     pace.direct == null ? null : ["Direct rent", rent(pace.direct), "text-ink"],
@@ -1123,15 +1129,17 @@ function RentGrowthPanel({
   return (
     <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
       <h2 className="text-sm font-semibold text-ink">Rent growth in {periodLabel(current.year, current.quarter)}</h2>
-      {fastest && slowest && fastest.name !== slowest.name ? (
+      {addedMost && (addedMost.contribution ?? 0) > 0.005 ? (
         <p className="mt-2 text-sm leading-6 text-ink-soft">
-          {fastest.name} { (fastest.yoyPct ?? 0) >= 0 ? `is up the most, ${fastest.yoyPct!.toFixed(1)}%` : `gave back the least, down ${Math.abs(fastest.yoyPct!).toFixed(1)}%` } on the year.
-          {" "}
-          {slowest.name} { (slowest.yoyPct ?? 0) >= 0 ? `grew the least, up ${slowest.yoyPct!.toFixed(1)}%` : `is the softest, down ${Math.abs(slowest.yoyPct!).toFixed(1)}%` }.
+          {addedMost.name} added the most to the average, {rent(addedMost.contribution)}.
+          {draggedMost && (draggedMost.contribution ?? 0) < -0.005 ? ` ${draggedMost.name} pulled it down the most, ${rent(Math.abs(draggedMost.contribution ?? 0))}.` : ""}
+          {percentLeader && percentLeader.name !== addedMost.name && percentLeader.yoyPct != null
+            ? ` ${percentLeader.name} had the bigger percent move, ${percentLeader.yoyPct > 0 ? "up" : "down"} ${Math.abs(percentLeader.yoyPct).toFixed(1)}%, but it is a smaller share of the stock.`
+            : ""}
         </p>
       ) : null}
       <div className="mt-3 grid gap-2">
-        {pace.lines.map((line) => (
+        {[...drivers.lines, ...pace.lines].map((line) => (
           <p key={line} className="text-sm leading-6 text-ink-soft">{line}</p>
         ))}
       </div>
@@ -1145,12 +1153,17 @@ function RentGrowthPanel({
           ))}
         </div>
       ) : null}
+      {drivers.samePlace != null ? (
+        <p className="mt-3 text-xs leading-5 text-muted">
+          Same-place is the rent change weighted by last year's stock. Mix is inventory shifting toward higher- or lower-rent places. Added is how many dollars that place moved the average.
+        </p>
+      ) : null}
       {places.length ? (
         <div className="mt-4 overflow-x-auto">
           <table className="w-full min-w-[36rem] text-left text-sm">
             <thead className="text-[11px] uppercase tracking-wide text-muted">
               <tr>
-                {["Place", "Asking NNN", "Vs year ago", "", "Direct", "Gap"].map((label) => (
+                {["Place", "Share", "Asking NNN", "Vs year ago", "Added", ""].map((label) => (
                   <th key={label || "bar"} className="px-3 py-2 font-medium">{label}</th>
                 ))}
               </tr>
@@ -1159,20 +1172,22 @@ function RentGrowthPanel({
               {places.map((place) => (
                 <tr key={place.name} className="border-t border-line">
                   <td className="px-3 py-2 font-medium text-ink">{place.name}</td>
+                  <td className="px-3 py-2 tabular-nums text-ink-soft">{place.share == null ? "—" : `${Math.round(place.share)}%`}</td>
                   <td className="px-3 py-2 tabular-nums">{rent(place.asking)}</td>
                   <td className={`px-3 py-2 tabular-nums ${place.yoyPct == null ? "text-muted" : place.yoyPct > 0.5 ? "text-teal" : place.yoyPct < -0.5 ? "text-deep" : "text-muted"}`}>
                     {place.yoyPct == null ? "—" : `${place.yoyPct > 0 ? "+" : ""}${place.yoyPct.toFixed(1)}%`}
                   </td>
+                  <td className={`px-3 py-2 tabular-nums ${place.contribution == null ? "text-muted" : (place.contribution ?? 0) > 0.005 ? "text-teal" : (place.contribution ?? 0) < -0.005 ? "text-deep" : "text-muted"}`}>
+                    {place.contribution == null ? "—" : `${place.contribution > 0.005 ? "+" : place.contribution < -0.005 ? "-" : ""}${rent(Math.abs(place.contribution))}`}
+                  </td>
                   <td className="w-28 px-3 py-2">
                     <div className="h-1.5 overflow-hidden rounded-full bg-paper">
                       <div
-                        className={`h-full rounded-full ${(place.yoyPct ?? 0) < 0 ? "bg-deep" : "bg-teal"}`}
-                        style={{ width: `${place.yoyPct == null ? 0 : Math.min(100, (Math.abs(place.yoyPct) / peak) * 100)}%` }}
+                        className={`h-full rounded-full ${(place.contribution ?? place.yoy ?? 0) < 0 ? "bg-deep" : "bg-teal"}`}
+                        style={{ width: `${Math.min(100, (Math.abs(place.contribution ?? 0) / peak) * 100)}%` }}
                       />
                     </div>
                   </td>
-                  <td className="px-3 py-2 tabular-nums text-ink-soft">{rent(place.direct)}</td>
-                  <td className="px-3 py-2 tabular-nums text-ink-soft">{place.spread == null ? "—" : rent(place.spread)}</td>
                 </tr>
               ))}
             </tbody>
