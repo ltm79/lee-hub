@@ -164,7 +164,16 @@ async function rasterSvg(url: string, width: number, viewBox?: string) {
     if (!response.ok) throw new Error("Logo missing");
     return response.text();
   });
-  if (viewBox) xml = xml.replace(/viewBox="[^"]+"/, `viewBox="${viewBox}"`);
+  if (viewBox) {
+    xml = xml
+      .replace(/viewBox="[^"]+"/, `viewBox="${viewBox}"`)
+      .replace(/\swidth="[^"]*"/, "")
+      .replace(/\sheight="[^"]*"/, "");
+    const box = /viewBox="([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+)"/.exec(xml);
+    const boxW = box?.[3] ?? String(width);
+    const boxH = box?.[4] ?? String(width);
+    xml = xml.replace("<svg", `<svg width="${boxW}" height="${boxH}"`);
+  }
   const view = /viewBox="(?:[\d.]+ ){2}([\d.]+) ([\d.]+)"/.exec(xml);
   const vbW = Number(view?.[1] ?? width);
   const vbH = Number(view?.[2] ?? width);
@@ -256,37 +265,38 @@ async function exportChartPdf(
   const mist = rgb(0.82, 0.86, 0.91);
   const picture = await doc.embedPng(png);
   const stamped = new Date().toLocaleDateString("en-US", { month: "2-digit", day: "2-digit", year: "numeric" });
+  const edge = 28;
   const headerH = 86;
-  const slashTop = 508;
-  const slashBottom = 610;
+  const slashTop = 496;
+  const slashBottom = 588;
   page.drawRectangle({ x: 0, y: pageH - headerH, width: pageW, height: headerH, color: navy });
   page.drawSvgPath(`M ${slashTop - 11},0 L ${slashTop},0 L ${slashBottom},${headerH} L ${slashBottom - 11},${headerH} Z`, { x: 0, y: pageH, color: crimson });
   page.drawSvgPath(`M ${slashTop},0 L ${pageW},0 L ${pageW},${headerH} L ${slashBottom},${headerH} Z`, { x: 0, y: pageH, color: white });
-  const safeTitle = pdfFit(title, bold, 18, slashTop - 56) || "Chart";
-  page.drawText(safeTitle, { x: 28, y: pageH - 34, size: 18, font: bold, color: white });
-  const span = pdfFit(range.replace(/[–—]/g, " to "), font, 10, slashTop - 56);
-  if (span) page.drawText(span, { x: 28, y: pageH - 52, size: 10, font, color: mist });
-  const description = caption ? pdfFit(`Description: ${caption.replace(/[·•]/g, "|")}`, font, 9, slashTop - 56) : "";
-  if (description) page.drawText(description, { x: 28, y: pageH - 70, size: 9, font, color: mist });
+  const safeTitle = pdfFit(title, bold, 18, slashTop - edge - 24) || "Chart";
+  page.drawText(safeTitle, { x: edge, y: pageH - 34, size: 18, font: bold, color: white });
+  const span = pdfFit(range.replace(/[–—]/g, " to "), font, 10, slashTop - edge - 24);
+  if (span) page.drawText(span, { x: edge, y: pageH - 52, size: 10, font, color: mist });
+  const description = caption ? pdfFit(`Description: ${caption.replace(/[·•]/g, "|")}`, font, 9, slashTop - edge - 24) : "";
+  if (description) page.drawText(description, { x: edge, y: pageH - 70, size: 9, font, color: mist });
   try {
-    const logo = await rasterSvg("/lee-logo.svg", 140);
+    const logo = await rasterSvg("/lee-logo.svg", 118);
     const logoImage = await doc.embedPng(logo.bytes);
     page.drawImage(logoImage, {
-      x: pageW - 18 - logo.width,
-      y: pageH - (headerH + logo.height) / 2,
+      x: pageW - edge - logo.width,
+      y: pageH - headerH + (headerH - logo.height) / 2,
       width: logo.width,
       height: logo.height,
     });
   } catch {
-    page.drawText("LEE & ASSOCIATES", { x: pageW - 168, y: pageH - 48, size: 8, font: bold, color: crimson });
+    page.drawText("LEE & ASSOCIATES", { x: pageW - edge - 140, y: pageH - 48, size: 8, font: bold, color: crimson });
   }
   const metaY = pageH - headerH - 18;
   const byline = pdfFit(`Prepared By: ${preparedBy}`, font, 9, 280);
-  page.drawText(byline, { x: 28, y: metaY, size: 9, font, color: ink });
+  page.drawText(byline, { x: edge, y: metaY, size: 9, font, color: ink });
   page.drawText("Prepared For:", { x: 340, y: metaY, size: 9, font, color: ink });
   const dateLine = `Date: ${stamped}`;
-  page.drawText(dateLine, { x: pageW - 28 - font.widthOfTextAtSize(dateLine, 9), y: metaY, size: 9, font, color: ink });
-  page.drawRectangle({ x: 28, y: metaY - 8, width: pageW - 56, height: 0.6, color: rgb(0.86, 0.87, 0.9) });
+  page.drawText(dateLine, { x: pageW - edge - font.widthOfTextAtSize(dateLine, 9), y: metaY, size: 9, font, color: ink });
+  page.drawRectangle({ x: edge, y: metaY - 8, width: pageW - edge * 2, height: 0.6, color: rgb(0.86, 0.87, 0.9) });
 
   const pieces = legend.map((item) => {
     const label = pdfSafe(item.name).slice(0, 28);
@@ -294,13 +304,13 @@ async function exportChartPdf(
   });
   const rowsFit = rows.length > 0 && rows.length <= 16 && pieces.length > 0 && pieces.length <= 8;
   const legendTop = metaY - 26;
-  let legendX = 28;
+  let legendX = edge;
   let legendY = legendTop;
   const legendWidth = pieces.reduce((sum, item) => sum + item.width, 0);
-  if (legendWidth <= pageW - 56) legendX = (pageW - legendWidth) / 2;
+  if (legendWidth <= pageW - edge * 2) legendX = (pageW - legendWidth) / 2;
   for (const item of pieces) {
-    if (legendX + item.width > pageW - 24) {
-      legendX = 28;
+    if (legendX + item.width > pageW - edge) {
+      legendX = edge;
       legendY -= 14;
     }
     const color = item.color.replace("#", "");
@@ -325,7 +335,7 @@ async function exportChartPdf(
   const chartBottom = footerTop + tableH + tableGap + 8;
   const chartTop = legendY - 12;
   const maxHeight = chartTop - chartBottom;
-  const maxWidth = pageW - 48;
+  const maxWidth = pageW - edge * 2;
   let drawW = maxWidth;
   let drawH = maxWidth * (box.height / box.width);
   if (drawH > maxHeight) {
@@ -340,8 +350,8 @@ async function exportChartPdf(
   });
 
   if (rowsFit) {
-    const left = 18;
-    const width = pageW - 36;
+    const left = edge;
+    const width = pageW - edge * 2;
     const longest = Math.max(...pieces.map((item) => bold.widthOfTextAtSize(pdfSafe(item.name), 7)), 48);
     const nameW = Math.min(118, Math.max(72, longest + 12));
     const colW = (width - nameW) / rows.length;
@@ -385,15 +395,18 @@ async function exportChartPdf(
     });
   }
   try {
-    const mark = await rasterSvg("/lee-mark.svg", 26, "0 0 74 50");
+    const mark = await rasterSvg("/lee-mark.svg", 16, "2 0 70 48");
     const markImage = await doc.embedPng(mark.bytes);
-    page.drawImage(markImage, { x: 16, y: 4, width: mark.width, height: mark.height });
+    const footerSize = 8;
+    const footerBaseline = 12;
+    const markY = footerBaseline + footerSize * 0.35 - mark.height / 2;
+    page.drawImage(markImage, { x: edge, y: markY, width: mark.width, height: mark.height });
+    page.drawText("Lee & Associates", { x: edge + mark.width + 8, y: footerBaseline, size: footerSize, font, color: muted });
   } catch {
-    page.drawText("LA", { x: 18, y: 10, size: 11, font: bold, color: crimson });
+    page.drawText("Lee & Associates", { x: edge, y: 12, size: 8, font, color: muted });
   }
-  page.drawText("Lee & Associates", { x: 50, y: 12, size: 8, font, color: muted });
   const footerRight = "Commercial Real Estate Services";
-  page.drawText(footerRight, { x: pageW - 18 - font.widthOfTextAtSize(footerRight, 8), y: 12, size: 8, font, color: muted });
+  page.drawText(footerRight, { x: pageW - edge - font.widthOfTextAtSize(footerRight, 8), y: 12, size: 8, font, color: muted });
 
   const bytes = await doc.save();
   const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
@@ -556,13 +569,14 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
         </p>
       ) : (
         <>
-          <div className="mt-5 grid overflow-hidden rounded-xl border border-line bg-surface shadow-card sm:grid-cols-2 xl:grid-cols-4">
-            {(chosenPeriod.vacancyRate != null || chosenPeriod.askingRent != null || chosenPeriod.leasingSf != null || chosenPeriod.underConstructionSf != null
+          <div className={`mt-5 grid overflow-hidden rounded-xl border border-line bg-surface shadow-card sm:grid-cols-2 ${chosenPeriod.vacancyRate != null || chosenPeriod.availabilityRate != null || chosenPeriod.askingRent != null || chosenPeriod.leasingSf != null || chosenPeriod.absorptionSf != null || chosenPeriod.underConstructionSf != null ? "xl:grid-cols-5" : "xl:grid-cols-4"}`}>
+            {(chosenPeriod.vacancyRate != null || chosenPeriod.availabilityRate != null || chosenPeriod.askingRent != null || chosenPeriod.leasingSf != null || chosenPeriod.absorptionSf != null || chosenPeriod.underConstructionSf != null
               ? [
                   ["Overall vacancy", percent(chosenPeriod.vacancyRate), "vacancyRate"] as const,
+                  ["Availability", percent(chosenPeriod.availabilityRate), "availabilityRate"] as const,
                   ["Asking lease rate NNN", rent(chosenPeriod.askingRent), "askingRent"] as const,
+                  ["Net absorption", compactSf(chosenPeriod.absorptionSf), "absorptionSf"] as const,
                   ["Leasing activity", compactSf(chosenPeriod.leasingSf), "leasingSf"] as const,
-                  ["Under construction", compactSf(chosenPeriod.underConstructionSf), "underConstructionSf"] as const,
                 ]
               : [
                   ["Sale price", price(chosenPeriod.salePricePsf), "salePricePsf"] as const,
@@ -579,8 +593,7 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
           <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
             {[
               ["Inventory", chosenPeriod.inventorySf == null ? "" : compactSf(chosenPeriod.inventorySf)],
-              ["Net absorption", chosenPeriod.absorptionSf == null ? "" : compactSf(chosenPeriod.absorptionSf)],
-              ["Availability", chosenPeriod.availabilityRate == null ? "" : percent(chosenPeriod.availabilityRate)],
+              ["Under construction", chosenPeriod.underConstructionSf == null ? "" : compactSf(chosenPeriod.underConstructionSf)],
               ["Deliveries", chosenPeriod.completionsSf == null ? "" : compactSf(chosenPeriod.completionsSf)],
               ["Leasing deals", chosenPeriod.transactions == null ? "" : chosenPeriod.transactions.toLocaleString()],
               ["Sale price", chosenPeriod.vacancyRate == null && chosenPeriod.askingRent == null ? "" : chosenPeriod.salePricePsf == null ? "" : price(chosenPeriod.salePricePsf)],
