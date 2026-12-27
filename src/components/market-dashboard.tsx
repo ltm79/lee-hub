@@ -15,6 +15,8 @@ import { FileDown } from "lucide-react";
 import { MarketData } from "@/components/market-data";
 import { listMarket } from "@/lib/market.functions";
 import {
+  absorptionContributors,
+  absorptionRead,
   compactSf,
   deltaTone,
   dollars,
@@ -688,7 +690,17 @@ export function MarketInsight({ isAdmin, homeMarket = "" }: { isAdmin: boolean; 
             <TimeChart title="Asking and direct rent" rows={visibleCharts} unit="money" lines={[{ key: "rent", name: "Asking NNN", color: CRIMSON }, { key: "direct", name: "Direct", color: TEAL }]} />
           ) : null}
           {tab === "Leasing" ? (
-            <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
+            <div className="grid gap-4 lg:col-span-2">
+              <TimeChart title="Leasing activity and net absorption" rows={visibleCharts} unit="sf" bars={[{ key: "leasing", name: "Leasing", color: TEAL }, { key: "absorption", name: "Absorption", color: CRIMSON }]} />
+              <AbsorptionDrivers
+                current={chosenPeriod}
+                prior={priorQ}
+                rows={rows ?? []}
+                market={chosenMarket}
+                submarket={chosenSub}
+                city={chosenCity}
+              />
+            </div>
           ) : null}
           {tab === "Construction" ? (
             <TimeChart title="Under construction and completions" rows={visibleCharts} unit="sf" bars={[{ key: "completions", name: "Completions", color: SAND }]} lines={[{ key: "construction", name: "Under construction", color: CRIMSON }]} />
@@ -921,7 +933,10 @@ function quarterStory(current: MarketPoint, priorQ: MarketPoint | null, priorY: 
     const fromY = priorY?.vacancyRate == null ? "" : `${fromQ ? " and" : " from"} ${percent(priorY.vacancyRate)} a year ago`;
     lines.push(`Vacancy ${verb} ${percent(current.vacancyRate)}${fromQ}${fromY}.`);
   }
-  if (current.absorptionSf != null) {
+  const read = absorptionRead(current, priorQ);
+  if (read.lines.length) {
+    lines.push(...read.lines);
+  } else if (current.absorptionSf != null) {
     const amount = compactSf(Math.abs(current.absorptionSf));
     lines.push(
       current.absorptionSf < 0
@@ -931,16 +946,18 @@ function quarterStory(current: MarketPoint, priorQ: MarketPoint | null, priorY: 
           : "Net absorption was flat.",
     );
   }
-  if (current.leasingSf != null) {
-    const deals = current.transactions != null ? ` across ${current.transactions.toLocaleString()} deals` : "";
-    lines.push(`Leasing activity was ${compactSf(current.leasingSf)}${deals}.`);
+  if (current.leasingSf != null && current.transactions != null) {
+    lines.push(`${current.transactions.toLocaleString()} deals were signed.`);
   }
   if (current.askingRent != null) {
     const fromQ = priorQ?.askingRent == null ? "" : ` from ${rent(priorQ.askingRent)} last quarter`;
     const fromY = priorY?.askingRent == null ? "" : `${fromQ ? " and" : " from"} ${rent(priorY.askingRent)} a year ago`;
     lines.push(`Asking rent is ${rent(current.askingRent)} NNN${fromQ}${fromY}.`);
   }
-  if (current.completionsSf != null || current.underConstructionSf != null) {
+  const coveredDeliveries = read.lines.some((line) => line.includes("delivered") || line.startsWith("Deliveries"));
+  if (coveredDeliveries) {
+    if (current.underConstructionSf != null) lines.push(`${compactSf(current.underConstructionSf)} is still under construction.`);
+  } else if (current.completionsSf != null || current.underConstructionSf != null) {
     const delivered = current.completionsSf != null ? `${compactSf(current.completionsSf)} was delivered` : "";
     const pipeline = current.underConstructionSf != null ? `${compactSf(current.underConstructionSf)} is still under construction` : "";
     const sentence = [delivered, pipeline].filter(Boolean).join(", and ");
@@ -1046,6 +1063,111 @@ function VacancyAnalysis({ rows, span, year, quarter }: { rows: MarketPoint[]; s
         </section>
       ) : null}
     </div>
+  );
+}
+
+function placeRead(absorption: number | null, completions: number | null) {
+  if (absorption == null) return "—";
+  if (absorption < -1000) return "Gave space back";
+  if (Math.abs(absorption) <= 1000) return "Flat";
+  if (completions != null && completions > 1000 && absorption + 1000 < completions) return "New product sat";
+  if (completions != null && completions > 1000) return "Covered deliveries";
+  return "Filled standing stock";
+}
+
+function AbsorptionDrivers({
+  current,
+  prior,
+  rows,
+  market,
+  submarket,
+  city,
+}: {
+  current: MarketPoint;
+  prior: MarketPoint | null;
+  rows: MarketPoint[];
+  market: string;
+  submarket: string;
+  city: string;
+}) {
+  const read = absorptionRead(current, prior);
+  const places = absorptionContributors(rows, market, submarket, city, current.year, current.quarter);
+  if (read.absorption == null && read.leasing == null && !places.length) return null;
+  const peak = Math.max(1, ...places.map((place) => Math.abs(place.absorption ?? 0)));
+  const gained = places.filter((place) => (place.absorption ?? 0) > 1000);
+  const gave = places.filter((place) => (place.absorption ?? 0) < -1000);
+  const gaveMost = gave[gave.length - 1];
+  const stats = [
+    read.leasing == null ? null : ["Leasing signed", compactSf(read.leasing), "text-ink"],
+    read.offset == null ? null : [read.offset >= 0 ? "Renewals and givebacks" : "Beyond recorded leasing", compactSf(Math.abs(read.offset)), read.offset > 1000 ? "text-deep" : "text-teal"],
+    read.absorption == null ? null : ["Net absorption", compactSf(read.absorption), read.absorption > 1000 ? "text-teal" : read.absorption < -1000 ? "text-deep" : "text-ink"],
+    read.completions == null ? null : ["Deliveries", compactSf(read.completions), "text-ink"],
+    read.standing == null ? null : [read.standing >= 0 ? "Standing stock filled" : "Deliveries still empty", compactSf(Math.abs(read.standing)), read.standing >= 0 ? "text-teal" : "text-deep"],
+    read.subletChange == null ? null : [read.subletChange >= 0 ? "Sublet added" : "Sublet pulled back", compactSf(Math.abs(read.subletChange)), read.subletChange > 1000 ? "text-deep" : "text-teal"],
+  ].filter((item): item is [string, string, string] => item != null);
+  return (
+    <section className="rounded-xl border border-line bg-surface p-4 shadow-card">
+      <h2 className="text-sm font-semibold text-ink">What moved absorption in {periodLabel(current.year, current.quarter)}</h2>
+      {gained[0] || gaveMost ? (
+        <p className="mt-2 text-sm leading-6 text-ink-soft">
+          {gained[0] ? `${gained[0].name} added the most occupied space, ${compactSf(gained[0].absorption)}.` : ""}
+          {gained[0] && gaveMost ? " " : ""}
+          {gaveMost ? `${gaveMost.name} gave back the most, ${compactSf(Math.abs(gaveMost.absorption ?? 0))}.` : ""}
+        </p>
+      ) : null}
+      <div className="mt-3 grid gap-2">
+        {read.lines.map((line) => (
+          <p key={line} className="text-sm leading-6 text-ink-soft">{line}</p>
+        ))}
+      </div>
+      {stats.length ? (
+        <div className="mt-4 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+          {stats.map(([label, value, tone]) => (
+            <div key={label} className="rounded-lg bg-paper px-3 py-2">
+              <p className="text-[10px] font-medium uppercase tracking-wide text-muted">{label}</p>
+              <p className={`mt-1 text-lg font-semibold tabular-nums ${tone}`}>{value}</p>
+            </div>
+          ))}
+        </div>
+      ) : null}
+      <p className="mt-3 text-xs leading-5 text-muted">
+        Leasing is space signed. Net absorption is space that became occupied. The gap is renewals plus move-outs. The sheet does not split those two.
+      </p>
+      {places.length ? (
+        <div className="mt-4 overflow-x-auto">
+          <table className="w-full min-w-[36rem] text-left text-sm">
+            <thead className="text-[11px] uppercase tracking-wide text-muted">
+              <tr>
+                {["Place", "Net absorption", "", "Leasing", "Deliveries", "What it did"].map((label) => (
+                  <th key={label || "bar"} className="px-3 py-2 font-medium">{label}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {places.map((place) => (
+                <tr key={place.name} className="border-t border-line">
+                  <td className="px-3 py-2 font-medium text-ink">{place.name}</td>
+                  <td className={`px-3 py-2 tabular-nums ${(place.absorption ?? 0) > 1000 ? "text-teal" : (place.absorption ?? 0) < -1000 ? "text-deep" : "text-muted"}`}>
+                    {compactSf(place.absorption)}
+                  </td>
+                  <td className="w-28 px-3 py-2">
+                    <div className="h-1.5 overflow-hidden rounded-full bg-paper">
+                      <div
+                        className={`h-full rounded-full ${(place.absorption ?? 0) < 0 ? "bg-deep" : "bg-teal"}`}
+                        style={{ width: `${Math.min(100, (Math.abs(place.absorption ?? 0) / peak) * 100)}%` }}
+                      />
+                    </div>
+                  </td>
+                  <td className="px-3 py-2 tabular-nums text-ink-soft">{compactSf(place.leasing)}</td>
+                  <td className="px-3 py-2 tabular-nums text-ink-soft">{compactSf(place.completions)}</td>
+                  <td className="px-3 py-2 text-ink-soft">{placeRead(place.absorption, place.completions)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : null}
+    </section>
   );
 }
 

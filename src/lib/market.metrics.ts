@@ -124,6 +124,111 @@ export function findPoint(points: MarketPoint[], year: number, quarter: number) 
   return points.find((point) => point.year === year && point.quarter === quarter) ?? null;
 }
 
+const ABSORPTION_SLACK = 1_000;
+
+export type AbsorptionRead = {
+  absorption: number | null;
+  leasing: number | null;
+  /** Leasing minus net absorption. Positive means deals signed did not all become occupied space. */
+  offset: number | null;
+  completions: number | null;
+  /** Net absorption minus deliveries. Positive means standing buildings filled after new product was covered. */
+  standing: number | null;
+  subletChange: number | null;
+  lines: string[];
+};
+
+export function absorptionRead(current: MarketPoint, prior: MarketPoint | null): AbsorptionRead {
+  const absorption = current.absorptionSf;
+  const leasing = current.leasingSf;
+  const completions = current.completionsSf;
+  const offset = absorption != null && leasing != null ? leasing - absorption : null;
+  const standing = absorption != null && completions != null ? absorption - completions : null;
+  const subletChange = current.subletSf != null && prior?.subletSf != null ? current.subletSf - prior.subletSf : null;
+  const lines: string[] = [];
+
+  if (absorption != null && leasing != null && offset != null) {
+    if (absorption < -ABSORPTION_SLACK) {
+      lines.push(
+        leasing > ABSORPTION_SLACK
+          ? `${compactSf(leasing)} still leased, but occupied space fell by ${compactSf(Math.abs(absorption))}. Tenants gave back more than the new deals filled.`
+          : `Occupied space fell by ${compactSf(Math.abs(absorption))}, and almost nothing leased to replace it.`,
+      );
+    } else if (offset > ABSORPTION_SLACK) {
+      lines.push(
+        `${compactSf(leasing)} leased, and ${compactSf(absorption)} of it showed up as occupied space. The other ${compactSf(offset)} was renewals or space another tenant gave back.`,
+      );
+    } else if (offset < -ABSORPTION_SLACK) {
+      lines.push(
+        `Occupied space grew by ${compactSf(absorption)}, more than the ${compactSf(leasing)} leased this quarter. That is usually a preleased delivery or a lease signed earlier.`,
+      );
+    } else {
+      lines.push(`Leasing and net absorption both landed near ${compactSf(absorption)}, so almost every signed foot became occupied space.`);
+    }
+  }
+
+  if (standing != null && completions != null && absorption != null && Math.abs(completions) > ABSORPTION_SLACK) {
+    if (absorption < -ABSORPTION_SLACK) {
+      lines.push(
+        `${compactSf(completions)} also delivered. Move-outs and new supply both added vacancy.`,
+      );
+    } else if (standing > ABSORPTION_SLACK) {
+      lines.push(
+        `Deliveries were ${compactSf(completions)}. Absorption covered them and filled another ${compactSf(standing)} of buildings already standing.`,
+      );
+    } else if (standing < -ABSORPTION_SLACK) {
+      lines.push(
+        `Deliveries of ${compactSf(completions)} outpaced absorption of ${compactSf(absorption)}. About ${compactSf(Math.abs(standing))} of the new product was still empty.`,
+      );
+    } else {
+      lines.push(`Deliveries were ${compactSf(completions)}, about the same as absorption, so new product was taken up and standing vacancy barely moved.`);
+    }
+  }
+
+  if (subletChange != null && Math.abs(subletChange) > ABSORPTION_SLACK) {
+    lines.push(
+      subletChange > 0
+        ? `Sublet space grew by ${compactSf(subletChange)}. Those tenants are still in the space, so it is not in net absorption, but it can come back vacant.`
+        : `Sublet space fell by ${compactSf(Math.abs(subletChange))}. Some of that shadow space was leased or pulled back.`,
+    );
+  }
+
+  return { absorption, leasing, offset, completions, standing, subletChange, lines };
+}
+
+export type AbsorptionPlace = {
+  name: string;
+  absorption: number | null;
+  leasing: number | null;
+  completions: number | null;
+};
+
+export function absorptionContributors(
+  rows: MarketPoint[],
+  market: string,
+  submarket: string,
+  city: string,
+  year: number,
+  quarter: number,
+): AbsorptionPlace[] {
+  if (!market || city) return [];
+  const period = rows.filter((row) => row.market === market && row.year === year && row.quarter === quarter);
+  const places = submarket
+    ? period.filter((row) => row.submarket === submarket && row.city)
+    : period.some((row) => row.city)
+      ? period.filter((row) => row.city)
+      : period.filter((row) => row.submarket && !row.city);
+  return places
+    .map((row) => ({
+      name: row.city && row.submarket && !submarket ? `${row.city} · ${row.submarket}` : row.city || row.submarket,
+      absorption: row.absorptionSf,
+      leasing: row.leasingSf,
+      completions: row.completionsSf,
+    }))
+    .filter((row) => row.name && (row.absorption != null || row.leasing != null || row.completions != null))
+    .sort((a, b) => (b.absorption ?? Number.NEGATIVE_INFINITY) - (a.absorption ?? Number.NEGATIVE_INFINITY));
+}
+
 export function change(current: number | null, prior: number | null) {
   if (current == null || prior == null || prior === 0) return null;
   return ((current - prior) / Math.abs(prior)) * 100;
