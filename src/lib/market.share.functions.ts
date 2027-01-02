@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { authMiddleware } from "@/lib/auth/middleware";
-import type { SharePaste, ShareRow } from "@/lib/market.share";
+import type { ShareDeal, ShareDealRow, SharePaste, ShareRow } from "@/lib/market.share";
 
 async function getDb() {
   const { getSql } = await import("@/lib/db");
@@ -53,7 +53,7 @@ function mapRow(row: {
 
 export const listShare = createServerFn({ method: "GET" })
   .middleware([authMiddleware])
-  .handler(async ({ context }): Promise<{ ok: true; rows: ShareRow[] } | { ok: false; error: string }> => {
+  .handler(async ({ context }): Promise<{ ok: true; rows: ShareRow[]; deals: ShareDealRow[] } | { ok: false; error: string }> => {
     const gate = await requireMember(context.userId);
     if (!gate.ok) return gate;
     const rows = await gate.db<Parameters<typeof mapRow>[0]>`
@@ -61,7 +61,32 @@ export const listShare = createServerFn({ method: "GET" })
       from market_share
       order by year desc, quarter, market, square_feet desc
     `;
-    return { ok: true, rows: rows.map(mapRow) };
+    const deals = await gate.db<{
+      market: string;
+      year: number | string;
+      quarter: number | string;
+      address: string;
+      square_feet: number | string;
+      listing_firm: string;
+      procuring_firm: string;
+    }>`
+      select market, year, quarter, address, square_feet, listing_firm, procuring_firm
+      from market_share_deals
+      order by year desc, quarter, market, square_feet desc
+    `;
+    return {
+      ok: true,
+      rows: rows.map(mapRow),
+      deals: deals.map((deal) => ({
+        market: deal.market,
+        year: Number(deal.year),
+        quarter: Number(deal.quarter),
+        address: deal.address,
+        squareFeet: Number(deal.square_feet),
+        listingFirm: deal.listing_firm,
+        procuringFirm: deal.procuring_firm,
+      })),
+    };
   });
 
 export const replaceShare = createServerFn({ method: "POST" })
@@ -115,7 +140,7 @@ export const replaceShare = createServerFn({ method: "POST" })
 
 export const replaceShareMany = createServerFn({ method: "POST" })
   .middleware([authMiddleware])
-  .validator((data: { markets?: string[]; years?: number[]; quarters?: number[]; rows?: SharePaste[] }) => data)
+  .validator((data: { markets?: string[]; years?: number[]; quarters?: number[]; rows?: SharePaste[]; deals?: ShareDeal[] | null }) => data)
   .handler(async ({ context, data }): Promise<{ ok: true; saved: number; periods: number } | { ok: false; error: string }> => {
     const gate = await requireMember(context.userId);
     if (!gate.ok) return gate;
@@ -142,6 +167,19 @@ export const replaceShareMany = createServerFn({ method: "POST" })
       seen.add(key);
       clean.push({ firm, squareFeet, deals });
     }
+    const incomingDeals = Array.isArray(data?.deals) ? data.deals.slice(0, 2000) : null;
+    const cleanDeals: ShareDeal[] = [];
+    if (incomingDeals) {
+      for (const deal of incomingDeals) {
+        const squareFeet = Number(deal?.squareFeet);
+        const address = text(deal?.address).replace(/\s+/g, " ").trim().slice(0, 160);
+        const listingFirm = text(deal?.listingFirm).replace(/\s+/g, " ").trim().slice(0, 80);
+        const procuringFirm = text(deal?.procuringFirm).replace(/\s+/g, " ").trim().slice(0, 80);
+        if (!Number.isFinite(squareFeet) || squareFeet < 0) continue;
+        if (!listingFirm && !procuringFirm) continue;
+        cleanDeals.push({ address, squareFeet, listingFirm, procuringFirm });
+      }
+    }
     let periods = 0;
     for (const market of markets) {
       for (const year of years) {
@@ -165,6 +203,26 @@ export const replaceShareMany = createServerFn({ method: "POST" })
             `;
           }
           periods += 1;
+          if (!incomingDeals) continue;
+          await gate.db`
+            delete from market_share_deals
+            where market = ${market} and year = ${year} and quarter = ${quarter}
+          `;
+          for (let index = 0; index < cleanDeals.length; index += 1) {
+            const deal = cleanDeals[index];
+            if (!deal) continue;
+            const marketSlug = market.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 24) || "market";
+            const id = `${marketSlug}-${year}-${quarter}-deal-${index}`.slice(0, 80);
+            await gate.db`
+              insert into market_share_deals (id, market, year, quarter, address, square_feet, listing_firm, procuring_firm)
+              values (${id}, ${market}, ${year}, ${quarter}, ${deal.address}, ${deal.squareFeet}, ${deal.listingFirm}, ${deal.procuringFirm})
+              on conflict (id) do update
+              set address = excluded.address,
+                  square_feet = excluded.square_feet,
+                  listing_firm = excluded.listing_firm,
+                  procuring_firm = excluded.procuring_firm
+            `;
+          }
         }
       }
     }

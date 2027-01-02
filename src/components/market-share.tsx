@@ -4,12 +4,16 @@ import { gridFromPdfItems, readCompSummary, readDealGrid, type PdfTextItem } fro
 import { listShare, replaceShareMany } from "@/lib/market.share.functions";
 import { SHARE_MARKETS } from "@/lib/market.places";
 import {
+  canonicalHouse,
   collapsePaste,
   collapseShare,
   firmColor,
   isLee,
+  scopeDeals,
   scopeShare,
   standings,
+  type ShareDeal,
+  type ShareDealRow,
   type SharePaste,
   type ShareRow,
 } from "@/lib/market.share";
@@ -39,6 +43,11 @@ function draftFrom(rows: SharePaste[]): DraftHouse[] {
 
 export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; homeMarket?: string }) {
   const [rows, setRows] = useState<ShareRow[] | null>(null);
+  const [deals, setDeals] = useState<ShareDealRow[]>([]);
+  const [fileDeals, setFileDeals] = useState<ShareDeal[] | null>(null);
+  const [hideOther, setHideOther] = useState(false);
+  const [sortBy, setSortBy] = useState<"sf" | "deals">("sf");
+  const [openFirm, setOpenFirm] = useState("");
   const [error, setError] = useState("");
   const [marketsOn, setMarketsOn] = useState<string[]>([]);
   const [yearsOn, setYearsOn] = useState<number[]>([]);
@@ -56,14 +65,17 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
         if (!result.ok) {
           setError(result.error);
           setRows([]);
+          setDeals([]);
           return;
         }
         setError("");
         setRows(result.rows);
+        setDeals(result.deals);
       })
       .catch(() => {
         setError("Market share could not be loaded.");
         setRows([]);
+        setDeals([]);
       });
   }
 
@@ -96,8 +108,18 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
   }, [rows, seeded, homeMarket, marketOptions, yearOptions]);
 
   const period = scopeShare(rows ?? [], chosenMarkets, chosenYears, chosenQuarters);
-  const board = standings(collapseShare(period.rows));
-  const lee = board.find((row) => isLee(row.firm));
+  const collapsed = collapseShare(period.rows);
+  const hasOther = collapsed.some((row) => /^other$/i.test(row.firm));
+  const board = standings(hideOther ? collapsed.filter((row) => !/^other$/i.test(row.firm)) : collapsed);
+  const ordered = [...board].sort((a, b) =>
+    sortBy === "deals"
+      ? b.deals - a.deals || b.squareFeet - a.squareFeet || a.firm.localeCompare(b.firm)
+      : b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm),
+  );
+  const openDeals = scopeDeals(deals, chosenMarkets, chosenYears, chosenQuarters)
+    .filter((deal) => canonicalHouse(deal.listingFirm) === openFirm || canonicalHouse(deal.procuringFirm) === openFirm)
+    .sort((a, b) => b.squareFeet - a.squareFeet || a.address.localeCompare(b.address));
+  const lee = ordered.find((row) => isLee(row.firm));
   const totalSf = board.reduce((sum, row) => sum + row.squareFeet, 0);
   const totalDeals = board.reduce((sum, row) => sum + row.deals, 0);
   const marketName = labelList(chosenMarkets.map((id) => marketOptions.find((market) => market.id === id)?.label ?? id));
@@ -143,7 +165,13 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
     setSaving(true);
     setNotice("");
     const result = await replaceShareMany({
-      data: { markets: chosenMarkets, years: chosenYears, quarters: chosenQuarters, rows: incoming },
+      data: {
+        markets: chosenMarkets,
+        years: chosenYears,
+        quarters: chosenQuarters,
+        rows: incoming,
+        ...(fileDeals ? { deals: fileDeals } : {}),
+      },
     }).catch(() => ({ ok: false as const, error: "Market share could not be saved." }));
     setSaving(false);
     if (!result.ok) {
@@ -151,6 +179,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       return;
     }
     setDraft(null);
+    setFileDeals(null);
     setNotice(`Saved ${result.saved} houses across ${result.periods} ${result.periods === 1 ? "period" : "periods"}.`);
     reload();
   }
@@ -170,7 +199,8 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       if (summary.ok) {
         const rolled = collapsePaste(summary.result.rows);
         setDraft(draftFrom(rolled));
-        setNotice(`Tabulated ${summary.result.counted.toLocaleString()} sides from Comp SF into ${rolled.length} lines, including Other${summary.result.skipped ? `. ${summary.result.skipped} comps had no brokerage after the dash` : ""}. Change any total, then save.`);
+        setFileDeals(summary.result.deals);
+        setNotice(`Tabulated ${summary.result.counted.toLocaleString()} sides from Comp SF into ${rolled.length} lines, including Other${summary.result.skipped ? `. ${summary.result.skipped} comps had no brokerage after the dash` : ""}. ${summary.result.deals.length.toLocaleString()} deals kept for the list. Change any total, then save.`);
         return;
       }
       grid = await gridFromPdf(file);
@@ -191,6 +221,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
     }
     const rolled = collapsePaste(parsed.result.rows);
     setDraft(draftFrom(rolled));
+    setFileDeals(null);
     const kind = parsed.result.mode === "sides" ? `${parsed.result.counted.toLocaleString()} sides` : `${parsed.result.counted.toLocaleString()} house rows`;
     setNotice(`Tabulated ${kind} into ${rolled.length} lines, including Other${parsed.result.skipped ? `. ${parsed.result.skipped} rows were skipped` : ""}. Change any total, then save.`);
   }
@@ -200,7 +231,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
     setExporting(true);
     setNotice("");
     try {
-      await downloadSharePdf({ market: marketName, periodName, board, totalSf, totalDeals, fromLeePro, rolled: period.rolled || period.combined });
+      await downloadSharePdf({ market: marketName, periodName, board: ordered, totalSf, totalDeals, fromLeePro, rolled: period.rolled || period.combined });
     } catch {
       setNotice("The PDF could not be built.");
     } finally {
@@ -217,7 +248,8 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           <p className="text-[11px] font-semibold uppercase tracking-widest text-deep">Market share</p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight text-ink">Deals completed</h1>
           <p className="mt-1 text-sm text-muted">
-            {marketName} · {periodName.replace(`${marketName} · `, "")} · Share of square feet
+            {marketName} · {periodName.replace(`${marketName} · `, "")} · {sortBy === "deals" ? "Sorted by deals" : "Sorted by square feet"}
+            {hideOther ? " · Other hidden" : ""}
             {period.rolled ? " · year rolled up from the quarters on file" : ""}
             {period.combined && !period.rolled ? " · combined from the periods you selected" : ""}
           </p>
@@ -274,6 +306,13 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           ))}
           <span className="text-xs text-muted">None selected uses the full year.</span>
         </FilterRow>
+        <FilterRow label="Sort">
+          <Chip on={sortBy === "sf"} label="Square feet" onClick={() => setSortBy("sf")} />
+          <Chip on={sortBy === "deals"} label="Deals" onClick={() => setSortBy("deals")} />
+          {hasOther ? (
+            <Chip on={hideOther} label={hideOther ? "Other hidden" : "Hide Other"} onClick={() => setHideOther((value) => !value)} />
+          ) : null}
+        </FilterRow>
       </div>
 
       {error ? <p className="mt-4 text-sm text-red-deep">{error}</p> : null}
@@ -295,30 +334,63 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           </div>
           <div className="grid gap-6 p-4 lg:grid-cols-2">
             <div className="grid content-start gap-2">
-              {board.map((row, index) => (
-                <div key={row.id} className="grid grid-cols-[7.5rem_1fr_3.25rem] items-center gap-2">
-                  <p className={`truncate text-xs font-medium ${isLee(row.firm) ? "text-deep" : "text-ink-soft"}`}>{row.firm}</p>
-                  <div className="h-3 overflow-hidden rounded-full bg-paper">
-                    <div className="h-full rounded-full" style={{ width: `${Math.max(1.5, row.share)}%`, background: firmColor(row.firm, index) }} />
+              {ordered.map((row, index) => {
+                const width = sortBy === "deals" ? (totalDeals > 0 ? (row.deals / totalDeals) * 100 : 0) : row.share;
+                return (
+                  <div key={row.id} className="grid grid-cols-[7.5rem_1fr_3.25rem] items-center gap-2">
+                    {isAdmin ? (
+                      <button
+                        type="button"
+                        aria-expanded={openFirm === row.firm}
+                        onClick={() => setOpenFirm((current) => (current === row.firm ? "" : row.firm))}
+                        className={`truncate text-left text-xs font-medium underline-offset-2 hover:underline ${isLee(row.firm) ? "text-deep" : "text-ink-soft"}`}
+                      >
+                        {row.firm}
+                      </button>
+                    ) : (
+                      <p className={`truncate text-xs font-medium ${isLee(row.firm) ? "text-deep" : "text-ink-soft"}`}>{row.firm}</p>
+                    )}
+                    <div className="h-3 overflow-hidden rounded-full bg-paper">
+                      <div className="h-full rounded-full" style={{ width: `${Math.max(1.5, width)}%`, background: firmColor(row.firm, index) }} />
+                    </div>
+                    <p className="text-right text-xs font-semibold tabular-nums text-ink">{pct(width)}</p>
                   </div>
-                  <p className="text-right text-xs font-semibold tabular-nums text-ink">{pct(row.share)}</p>
-                </div>
-              ))}
+                );
+              })}
             </div>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[28rem] text-left text-sm">
                 <thead className="text-[11px] uppercase tracking-wide text-muted">
                   <tr>
-                    {["Rank", "Brokerage house", "Square feet", "Share", "Deals"].map((label) => (
-                      <th key={label} className="px-3 py-2 font-medium">{label}</th>
-                    ))}
+                    <th className="px-3 py-2 font-medium">Rank</th>
+                    <th className="px-3 py-2 font-medium">Brokerage house</th>
+                    <th className="px-3 py-2 font-medium">
+                      <button type="button" onClick={() => setSortBy("sf")} className={sortBy === "sf" ? "text-deep" : ""}>Square feet</button>
+                    </th>
+                    <th className="px-3 py-2 font-medium">Share</th>
+                    <th className="px-3 py-2 font-medium">
+                      <button type="button" onClick={() => setSortBy("deals")} className={sortBy === "deals" ? "text-deep" : ""}>Deals</button>
+                    </th>
                   </tr>
                 </thead>
                 <tbody>
-                  {board.map((row) => (
+                  {ordered.map((row) => (
                     <tr key={row.id} className={isLee(row.firm) ? "border-t border-line bg-blush" : "border-t border-line"}>
-                      <td className="px-3 py-2 tabular-nums">{row.rankSf}</td>
-                      <td className={`px-3 py-2 font-medium ${isLee(row.firm) ? "text-deep" : "text-ink"}`}>{row.firm}</td>
+                      <td className="px-3 py-2 tabular-nums">{sortBy === "deals" ? row.rankDeals : row.rankSf}</td>
+                      <td className={`px-3 py-2 font-medium ${isLee(row.firm) ? "text-deep" : "text-ink"}`}>
+                        {isAdmin ? (
+                          <button
+                            type="button"
+                            aria-expanded={openFirm === row.firm}
+                            onClick={() => setOpenFirm((current) => (current === row.firm ? "" : row.firm))}
+                            className="text-left underline-offset-2 hover:underline"
+                          >
+                            {row.firm}
+                          </button>
+                        ) : (
+                          row.firm
+                        )}
+                      </td>
                       <td className="px-3 py-2 tabular-nums">{sf(row.squareFeet)}</td>
                       <td className="px-3 py-2 tabular-nums">{pct(row.share)}</td>
                       <td className="px-3 py-2 font-semibold tabular-nums">{row.deals.toLocaleString()}</td>
@@ -328,9 +400,44 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
               </table>
             </div>
           </div>
+          {isAdmin && openFirm ? (
+            <div className="border-t border-line px-4 py-4">
+              <h3 className="text-sm font-semibold text-ink">{openFirm}</h3>
+              <p className="mt-1 text-sm text-muted">
+                {openDeals.length
+                  ? `${openDeals.length.toLocaleString()} ${openDeals.length === 1 ? "deal" : "deals"}. Comp SF is the size. Both brokerages are listed.`
+                  : "No deals are saved for this house yet. Upload the comp summary and save it."}
+              </p>
+              {openDeals.length ? (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[36rem] text-left text-sm">
+                    <thead className="text-[11px] uppercase tracking-wide text-muted">
+                      <tr>
+                        {["Address", "Comp SF", "Listing brokerage", "Procuring brokerage"].map((label) => (
+                          <th key={label} className="px-3 py-2 font-medium">{label}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {openDeals.map((deal, index) => (
+                        <tr key={`${deal.address}-${deal.squareFeet}-${index}`} className="border-t border-line">
+                          <td className="px-3 py-2">{deal.address || "—"}</td>
+                          <td className="px-3 py-2 tabular-nums">{sf(deal.squareFeet)}</td>
+                          <td className="px-3 py-2">{deal.listingFirm || "—"}</td>
+                          <td className="px-3 py-2">{deal.procuringFirm || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
           <p className="border-t border-line px-4 py-3 text-xs leading-5 text-muted">
             {fromLeePro ? "Source: LeePro Analytics. " : ""}
-            {sf(totalSf)} SF across {totalDeals.toLocaleString()} sides. Ranked by square feet. Named houses are the majors. Every other house is included in Other. A deal is one side: a house on both sides counts as two deals, and the square feet are credited on each side.
+            {sf(totalSf)} SF across {totalDeals.toLocaleString()} sides. {sortBy === "deals" ? "Ranked by deals." : "Ranked by square feet."}
+            {hideOther ? " Other is hidden, so the shares are retabulated without it." : " Named houses are the majors. Every other house is included in Other."}
+            {" "}A deal is one side: a house on both sides counts as two deals, and the square feet are credited on each side.
           </p>
         </section>
       )}

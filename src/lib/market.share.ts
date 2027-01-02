@@ -17,6 +17,19 @@ export type ShareStanding = ShareRow & {
 
 export type SharePaste = { firm: string; squareFeet: number; deals: number };
 
+export type ShareDeal = {
+  address: string;
+  squareFeet: number;
+  listingFirm: string;
+  procuringFirm: string;
+};
+
+export type ShareDealRow = ShareDeal & {
+  market: string;
+  year: number;
+  quarter: number;
+};
+
 const FIRM_COLORS: [RegExp, string][] = [
   [/^lee\b/i, "#cd163f"],
   [/^jll\b/i, "#2aa3b5"],
@@ -152,6 +165,32 @@ export function scopeShare(rows: ShareRow[], markets: string[], years: number[],
   }
   const slices = marketSet.size * yearSet.size * Math.max(quarterSet.size, 1);
   return { rows: [...grouped.values()], rolled, combined: slices > 1 || rolled };
+}
+
+export function scopeDeals(deals: ShareDealRow[], markets: string[], years: number[], quarters: number[]) {
+  const marketSet = new Set(markets);
+  const yearSet = new Set(years);
+  const quarterSet = new Set(quarters.filter((quarter) => quarter >= 1 && quarter <= 4));
+  const picked: ShareDealRow[] = [];
+  for (const market of marketSet) {
+    for (const year of yearSet) {
+      const scoped = deals.filter((deal) => deal.market === market && deal.year === year);
+      if (quarterSet.size) {
+        picked.push(...scoped.filter((deal) => quarterSet.has(deal.quarter)));
+        continue;
+      }
+      const annual = scoped.filter((deal) => deal.quarter === 0);
+      if (annual.length) picked.push(...annual);
+      else picked.push(...scoped.filter((deal) => deal.quarter >= 1 && deal.quarter <= 4));
+    }
+  }
+  return picked;
+}
+
+export function canonicalHouse(firm: string) {
+  const trimmed = firm.trim();
+  if (!trimmed) return "";
+  return majorName(trimmed) ?? "Other";
 }
 
 function amount(value: string) {

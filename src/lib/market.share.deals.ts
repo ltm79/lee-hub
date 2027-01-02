@@ -1,10 +1,11 @@
-import type { SharePaste } from "@/lib/market.share";
+import type { ShareDeal, SharePaste } from "@/lib/market.share";
 
 export type DealRead = {
   mode: "sides" | "totals";
   rows: SharePaste[];
   counted: number;
   skipped: number;
+  deals: ShareDeal[];
 };
 
 function headerKey(value: unknown) {
@@ -119,7 +120,7 @@ export function readDealGrid(grid: unknown[][]): { ok: true; result: DealRead } 
   }
   const rows = [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
   if (!rows.length) return { ok: false, error: "No deals had both a brokerage and square feet." };
-  return { ok: true, result: { mode: totals ? "totals" : "sides", rows, counted, skipped } };
+  return { ok: true, result: { mode: totals ? "totals" : "sides", rows, counted, skipped, deals: [] } };
 }
 
 export type PdfTextItem = { str?: string; transform?: number[]; width?: number };
@@ -219,11 +220,27 @@ function compSquareFeet(line: string) {
   return numberOf(match[1]);
 }
 
+function streetLine(line: string) {
+  if (/:/.test(line)) return "";
+  const match = line.match(
+    /\b(\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'#/-]+(?:\s+[A-Za-z0-9.'#/-]+){0,5}\s+(?:St|Street|Ave|Avenue|Av|Blvd|Boulevard|Bl|Rd|Road|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Cir|Hwy)\.?)\b/i,
+  );
+  return match?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+}
+
+function cityLine(line: string) {
+  if (/comp\s*sf|agent|rate\/|sale|sign date|start date/i.test(line)) return "";
+  const match = line.match(/\b([A-Za-z][A-Za-z .'-]{1,40},\s*[A-Z]{2}\s+\d{5})\b/);
+  return match?.[1]?.replace(/\s+/g, " ").trim() ?? "";
+}
+
 export function readCompSummary(lines: string[]): { ok: true; result: DealRead } | { ok: false; error: string } {
   const grouped = new Map<string, SharePaste>();
+  const deals: ShareDeal[] = [];
   let expect: "listing" | "procuring" | "" = "";
   let listing = "";
   let procuring = "";
+  let address = "";
   let counted = 0;
   let skipped = 0;
   function take(line: string) {
@@ -242,6 +259,10 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
   for (const raw of lines) {
     const line = raw.replace(/\s+/g, " ").trim();
     if (!line) continue;
+    const street = streetLine(line);
+    if (street) address = street;
+    const city = cityLine(line);
+    if (city && address && !address.includes(",")) address = `${address}, ${city}`;
     if (/listing\s+agent/i.test(line)) {
       expect = "listing";
       listing = "";
@@ -258,13 +279,23 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
     const squareFeet = compSquareFeet(line);
     if (squareFeet == null || squareFeet <= 0) continue;
     const sides = [listing, procuring].filter(Boolean);
+    const savedListing = listing;
+    const savedProcuring = procuring;
+    const dealAddress = address;
     listing = "";
     procuring = "";
     expect = "";
+    address = "";
     if (!sides.length) {
       skipped += 1;
       continue;
     }
+    deals.push({
+      address: dealAddress,
+      squareFeet,
+      listingFirm: savedListing,
+      procuringFirm: savedProcuring,
+    });
     for (const firm of sides) {
       addHouse(grouped, firm, squareFeet, 1);
       counted += 1;
@@ -272,7 +303,7 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
   }
   const rows = [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
   if (!rows.length) return { ok: false, error: "No comps had a Comp SF and an agent with a brokerage after the dash." };
-  return { ok: true, result: { mode: "sides", rows, counted, skipped } };
+  return { ok: true, result: { mode: "sides", rows, counted, skipped, deals } };
 }
 
 function addHouse(grouped: Map<string, SharePaste>, firm: string, squareFeet: number, deals: number) {
