@@ -158,7 +158,7 @@ const COMPANY = /realty|associate|assocs|group|partner|commercial|propert|capita
 function looksLikePerson(name: string) {
   const words = name.split(/\s+/);
   if (words.length < 2 || words.some((word) => word.includes(":"))) return false;
-  const companyWord = /^(realty|associates|assocs|group|partners|commercial|properties|property|capital|inc|llc|advisors|company|international|brokerage|development|banker|estate|real|services|partner)$/i;
+  const companyWord = /^(realty|associates|assocs|group|partners|commercial|properties|property|capital|inc|llc|advisors|company|companies|international|brokerage|development|banker|estate|real|services|partner)$/i;
   if (words.some((word) => companyWord.test(word))) return false;
   return words.every((word) => /^[A-Z][A-Za-z.'’-]+$/.test(word));
 }
@@ -232,7 +232,7 @@ function compSquareFeet(line: string) {
 function streetLine(line: string) {
   if (/:/.test(line)) return "";
   const match = line.match(
-    /\b(\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'#/-]+(?:\s+[A-Za-z0-9.'#/-]+){0,5}\s+(?:St|Street|Ave|Avenue|Av|Blvd|Boulevard|Bl|Rd|Road|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Cir|Hwy)\.?)\b/i,
+    /\b(\d{1,6}(?:-\d{1,6})?\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'#/-]+(?:\s+[A-Za-z0-9.'#/-]+){0,5}\s+(?:St|Street|Ave|Avenue|Av|Blvd|Boulevard|Bl|Rd|Road|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place|Pkwy|Parkway|Cir|Hwy)\.?)\b/i,
   );
   return match?.[1]?.replace(/\s+/g, " ").trim() ?? "";
 }
@@ -252,8 +252,67 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
   let address = "";
   let signed = "";
   let sold = "";
+  let stack: "" | "listing" | "procuring" = "";
+  let stackPhase: "" | "name" | "house" = "";
   let counted = 0;
   let skipped = 0;
+  function isRoleLabel(line: string) {
+    return /\b(listing agent|procuring agent|lessor|lessee|seller|buyer|comp sf|sign date|sold date|start date|exp date|comp comments)\b/i.test(line);
+  }
+  function strictHouse(line: string) {
+    const words = line.split(/\s+/);
+    const sizes = line.length <= 48 ? [words.length] : [];
+    for (let size = Math.min(5, words.length); size >= 1; size -= 1) sizes.push(size);
+    for (const size of sizes) {
+      const house = tidyHouse(words.slice(-size).join(" "));
+      if (house && !/[:\d]/.test(house)) return house;
+    }
+    return "";
+  }
+  function houseUnderAgent(line: string, allowPlain: boolean) {
+    const strict = strictHouse(line);
+    if (strict) return strict;
+    if (!allowPlain) return "";
+    const plain = line.replace(/\s+/g, " ").trim();
+    if (!plain || plain.length > 48 || /[:\d]/.test(plain) || looksLikePerson(plain)) return "";
+    if (/research|progress|highlight|comment|sprinkler|occupied|available|negoti|confidential|remark/i.test(plain)) return "";
+    if (!/\b(compan(?:y|ies)|realty|properties|partners|group|commercial|associates|assocs|inc|llc|broker|capital|advisors)\b/i.test(plain)) return "";
+    if (!/[A-Za-z]{2,}/.test(plain)) return "";
+    return displayFirm(plain);
+  }
+  let pendingSf = 0;
+  let pendingAddress = "";
+  let sawAgent = false;
+  function emit(squareFeet: number) {
+    const sides = [listing, procuring].filter(Boolean);
+    const dealAddress = pendingAddress || address;
+    const dealClosed = signed || sold;
+    const savedListing = listing;
+    const savedProcuring = procuring;
+    listing = "";
+    procuring = "";
+    expect = "";
+    address = "";
+    pendingAddress = "";
+    pendingSf = 0;
+    sawAgent = false;
+    signed = "";
+    sold = "";
+    stack = "";
+    stackPhase = "";
+    if (!sides.length || squareFeet <= 0) {
+      if (squareFeet > 0) skipped += 1;
+      return;
+    }
+    deals.push({
+      address: dealAddress,
+      squareFeet,
+      listingFirm: savedListing,
+      procuringFirm: savedProcuring,
+      closedOn: dealClosed,
+    });
+    counted += creditHouses(grouped, [savedListing, savedProcuring], squareFeet);
+  }
   function take(line: string) {
     const houses = housesOnLine(line);
     if (!houses.length || !expect) return false;
@@ -265,60 +324,101 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
       procuring = houses[houses.length - 1] ?? "";
     }
     expect = "";
+    sawAgent = true;
     return true;
   }
   for (const raw of lines) {
     const line = raw.replace(/\s+/g, " ").trim();
     if (!line) continue;
     const street = streetLine(line);
-    if (street) address = street;
+    if (street) {
+      if (pendingSf && sawAgent) emit(pendingSf);
+      address = street;
+      if (pendingSf) pendingAddress = street;
+    }
     const city = cityLine(line);
     if (city && address && !address.includes(",")) address = `${address}, ${city}`;
+    if (city && pendingAddress && !pendingAddress.includes(",")) pendingAddress = `${pendingAddress}, ${city}`;
     const dated = closedOn(line);
     if (dated && /sign\s+date/i.test(line)) signed = dated;
     if (dated && /sold\s+date/i.test(line)) sold = dated;
+    if (stack && /listing\s+agent|procuring\s+agent/i.test(line)) {
+      stack = "";
+      stackPhase = "";
+    } else if (stack && stackPhase === "house" && /\bcomp sf\b/i.test(line)) {
+      stack = "";
+      stackPhase = "";
+    } else if (stack && stackPhase && /sign\s+date|sold\s+date/i.test(line)) {
+      if (stackPhase === "name") {
+        stack = "";
+        stackPhase = "";
+      }
+      continue;
+    } else if (stack && stackPhase && !isRoleLabel(line)) {
+      if (expect && take(line)) {
+        stack = "";
+        stackPhase = "";
+        continue;
+      }
+      const barePerson = line.length <= 40 && !/:/.test(line) && looksLikePerson(line);
+      if (stackPhase === "name" && barePerson) {
+        stackPhase = "house";
+        continue;
+      }
+      if (stackPhase === "name") {
+        const earlyHouse = houseUnderAgent(line, false);
+        if (earlyHouse) {
+          if (stack === "listing") listing = earlyHouse;
+          else procuring = earlyHouse;
+          sawAgent = true;
+          stack = "";
+          stackPhase = "";
+          continue;
+        }
+        stackPhase = "house";
+        continue;
+      }
+      const house = houseUnderAgent(line, true);
+      if (!house) continue;
+      if (stack === "listing") listing = house;
+      else procuring = house;
+      sawAgent = true;
+      stack = "";
+      stackPhase = "";
+      continue;
+    }
     if (/listing\s+agent/i.test(line)) {
       expect = "listing";
       listing = "";
-      take(line);
+      const took = take(line);
+      stack = took ? "" : "listing";
+      stackPhase = took ? "" : "name";
       continue;
     }
     if (/procuring\s+agent/i.test(line)) {
       expect = "procuring";
       procuring = "";
-      take(line);
+      const took = take(line);
+      stack = took ? "" : "procuring";
+      stackPhase = took ? "" : "name";
       continue;
     }
     if (expect && take(line)) continue;
     const squareFeet = compSquareFeet(line);
     if (squareFeet == null || squareFeet <= 0) continue;
-    const sides = [listing, procuring].filter(Boolean);
-    const savedListing = listing;
-    const savedProcuring = procuring;
-    const dealAddress = address;
-    const dealClosed = signed || sold;
-    listing = "";
-    procuring = "";
-    expect = "";
-    address = "";
-    signed = "";
-    sold = "";
-    if (!sides.length) {
-      skipped += 1;
+    if (pendingSf && sawAgent) emit(pendingSf);
+    if (listing || procuring) {
+      if (!pendingAddress) pendingAddress = address;
+      emit(squareFeet);
       continue;
     }
-    deals.push({
-      address: dealAddress,
-      squareFeet,
-      listingFirm: savedListing,
-      procuringFirm: savedProcuring,
-      closedOn: dealClosed,
-    });
-    const credited = creditHouses(grouped, [savedListing, savedProcuring], squareFeet);
-    counted += credited;
+    pendingSf = squareFeet;
+    pendingAddress = address;
+    sawAgent = false;
   }
+  if (pendingSf) emit(pendingSf);
   const rows = [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
-  if (!rows.length) return { ok: false, error: "No comps had a Comp SF and an agent with a brokerage after the dash." };
+  if (!rows.length) return { ok: false, error: "No comps had a Comp SF and a brokerage after the dash or on the line under the agent." };
   return { ok: true, result: { mode: "sides", rows, counted, skipped, deals } };
 }
 

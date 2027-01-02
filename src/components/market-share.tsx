@@ -525,7 +525,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
         <section className="mt-4 rounded-xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Upload this selection</h2>
           <p className="mt-1 text-sm text-muted">
-            Upload an Excel file or a comp-summary PDF for the markets turned on. A PDF is split by each deal's sign date or sold date, so one file can cover more than one quarter. An Excel total needs one year and one quarter, or no quarter for a full year. Major houses stay on their own line, and everyone else is totaled as Other. Change the totals before they are saved. Saving replaces what is already stored for those periods.
+            Upload an Excel file or a comp-summary PDF for the markets turned on. A PDF can be three or five comps a page. The brokerage is either after the dash or on the line under the agent. Deals are split by sign date or sold date, so one file can cover more than one quarter. An Excel total needs one year and one quarter, or no quarter for a full year.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <input
@@ -741,7 +741,7 @@ async function linesFromPdf(file: File) {
   pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
   const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
   const lines: string[] = [];
-  for (let number = 1; number <= Math.min(doc.numPages, 80); number += 1) {
+  for (let number = 1; number <= Math.min(doc.numPages, 160); number += 1) {
     const page = await doc.getPage(number);
     const content = await page.getTextContent();
     const items = (content.items as PdfTextItem[]).flatMap((item) => {
