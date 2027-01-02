@@ -50,10 +50,6 @@ export function isLee(firm: string) {
   return /^lee\b/i.test(firm.trim());
 }
 
-export function isOther(firm: string) {
-  return /^other$/i.test(firm.trim());
-}
-
 export const MAJOR_HOUSES: { test: RegExp; name: string }[] = [
   { test: /^lee\b/i, name: "Lee & Associates" },
   { test: /\bjll\b|jones lang/i, name: "JLL" },
@@ -119,17 +115,14 @@ export function firmColor(firm: string, index = 0) {
 
 export function standings(rows: ShareRow[]): ShareStanding[] {
   const total = rows.reduce((sum, row) => sum + row.squareFeet, 0);
-  const houses = rows.filter((row) => !isOther(row.firm));
-  const byDeals = [...houses].sort((a, b) => b.deals - a.deals || b.squareFeet - a.squareFeet || a.firm.localeCompare(b.firm));
+  const byDeals = [...rows].sort((a, b) => b.deals - a.deals || b.squareFeet - a.squareFeet || a.firm.localeCompare(b.firm));
   const dealRank = new Map(byDeals.map((row, index) => [row.id, index + 1]));
-  const bySf = [...houses].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
-  const sfRank = new Map(bySf.map((row, index) => [row.id, index + 1]));
   return [...rows]
     .sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm))
-    .map((row) => ({
+    .map((row, index) => ({
       ...row,
-      rankSf: sfRank.get(row.id) ?? 0,
-      rankDeals: dealRank.get(row.id) ?? 0,
+      rankSf: index + 1,
+      rankDeals: dealRank.get(row.id) ?? index + 1,
       share: total > 0 ? (row.squareFeet / total) * 100 : 0,
     }));
 }
