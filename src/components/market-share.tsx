@@ -9,6 +9,7 @@ import {
   collapseShare,
   firmColor,
   isLee,
+  otherBreakdown,
   scopeDeals,
   scopeShare,
   standings,
@@ -116,7 +117,11 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       ? b.deals - a.deals || b.squareFeet - a.squareFeet || a.firm.localeCompare(b.firm)
       : b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm),
   );
-  const openDeals = scopeDeals(deals, chosenMarkets, chosenYears, chosenQuarters)
+  const periodDeals = scopeDeals(deals, chosenMarkets, chosenYears, chosenQuarters);
+  const otherHouses = [...otherBreakdown(periodDeals)].sort((a, b) =>
+    sortBy === "deals" ? b.deals - a.deals || b.squareFeet - a.squareFeet || a.firm.localeCompare(b.firm) : b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm),
+  );
+  const openDeals = periodDeals
     .filter((deal) => canonicalHouse(deal.listingFirm) === openFirm || canonicalHouse(deal.procuringFirm) === openFirm)
     .sort((a, b) => b.squareFeet - a.squareFeet || a.address.localeCompare(b.address));
   const lee = ordered.find((row) => isLee(row.firm));
@@ -338,7 +343,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
                 const width = sortBy === "deals" ? (totalDeals > 0 ? (row.deals / totalDeals) * 100 : 0) : row.share;
                 return (
                   <div key={row.id} className="grid grid-cols-[7.5rem_1fr_3.25rem] items-center gap-2">
-                    {isAdmin ? (
+                    {isAdmin || /^other$/i.test(row.firm) ? (
                       <button
                         type="button"
                         aria-expanded={openFirm === row.firm}
@@ -378,7 +383,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
                     <tr key={row.id} className={isLee(row.firm) ? "border-t border-line bg-blush" : "border-t border-line"}>
                       <td className="px-3 py-2 tabular-nums">{sortBy === "deals" ? row.rankDeals : row.rankSf}</td>
                       <td className={`px-3 py-2 font-medium ${isLee(row.firm) ? "text-deep" : "text-ink"}`}>
-                        {isAdmin ? (
+                        {isAdmin || /^other$/i.test(row.firm) ? (
                           <button
                             type="button"
                             aria-expanded={openFirm === row.firm}
@@ -400,7 +405,39 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
               </table>
             </div>
           </div>
-          {isAdmin && openFirm ? (
+          {openFirm && /^other$/i.test(openFirm) ? (
+            <div className="border-t border-line px-4 py-4">
+              <h3 className="text-sm font-semibold text-ink">Who is in Other</h3>
+              <p className="mt-1 text-sm text-muted">
+                {otherHouses.length
+                  ? `${otherHouses.length.toLocaleString()} ${otherHouses.length === 1 ? "house" : "houses"}. Each line is counted the same way as the Other total.`
+                  : "The houses inside Other are not saved for this period. Upload the comp summary and save it."}
+              </p>
+              {otherHouses.length ? (
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full min-w-[28rem] text-left text-sm">
+                    <thead className="text-[11px] uppercase tracking-wide text-muted">
+                      <tr>
+                        {["Brokerage", "Square feet", "Deals"].map((label) => (
+                          <th key={label} className="px-3 py-2 font-medium">{label}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {otherHouses.map((house) => (
+                        <tr key={house.firm} className="border-t border-line">
+                          <td className="px-3 py-2 font-medium">{house.firm}</td>
+                          <td className="px-3 py-2 tabular-nums">{sf(house.squareFeet)}</td>
+                          <td className="px-3 py-2 font-semibold tabular-nums">{house.deals.toLocaleString()}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {isAdmin && openFirm && !/^other$/i.test(openFirm) ? (
             <div className="border-t border-line px-4 py-4">
               <h3 className="text-sm font-semibold text-ink">{openFirm}</h3>
               <p className="mt-1 text-sm text-muted">
@@ -436,7 +473,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           <p className="border-t border-line px-4 py-3 text-xs leading-5 text-muted">
             {fromLeePro ? "Source: LeePro Analytics. " : ""}
             {sf(totalSf)} SF across {totalDeals.toLocaleString()} deals. {sortBy === "deals" ? "Ranked by deals." : "Ranked by square feet."}
-            {hideOther ? " Other is hidden, so the shares are retabulated without it." : " Named houses are the majors. Every other house is included in Other."}
+            {hideOther ? " Other is hidden, so the shares are retabulated without it." : " Named houses are the majors. Every other house is included in Other. Click Other to see who is in it."}
             {" "}If the same house is on both sides, it counts as one deal and the square feet are added once. Different houses each get the deal and the square feet.
           </p>
         </section>

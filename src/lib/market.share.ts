@@ -193,6 +193,33 @@ export function canonicalHouse(firm: string) {
   return majorName(trimmed) ?? "Other";
 }
 
+export function otherBreakdown(deals: ShareDeal[]): SharePaste[] {
+  const grouped = new Map<string, SharePaste>();
+  for (const deal of deals) {
+    const seen = new Set<string>();
+    for (const firm of [deal.listingFirm, deal.procuringFirm]) {
+      const name = firm.trim();
+      if (!name || canonicalHouse(name) !== "Other") continue;
+      const key = name
+        .toLowerCase()
+        .replace(/&/g, " and ")
+        .replace(/[^a-z0-9]+/g, " ")
+        .replace(/\b(inc|llc|lp|llp|co|company)\b/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      const existing = grouped.get(key);
+      if (!existing) grouped.set(key, { firm: name, squareFeet: deal.squareFeet, deals: 1 });
+      else {
+        existing.squareFeet += deal.squareFeet;
+        existing.deals += 1;
+      }
+    }
+  }
+  return [...grouped.values()];
+}
+
 function amount(value: string) {
   const cleaned = value.replace(/[$,\s]/g, "");
   if (!cleaned) return null;
