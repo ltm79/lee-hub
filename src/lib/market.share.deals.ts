@@ -153,6 +153,128 @@ export function gridFromPdfItems(items: PdfTextItem[]): string[][] {
   });
 }
 
+const COMPANY = /realty|associate|assocs|group|partner|commercial|propert|capital|\binc\b|\bllc\b|advisors|company|international|broker|development|banker|re\/?max|keller|\bkw\b|cbre|\bjll\b|colliers|cushman|newmark|daum|\bvoit\b|kidder|savills|\bnai\b|\blee\b|\breal\b|\bestate\b/i;
+
+function looksLikePerson(name: string) {
+  const words = name.split(/\s+/);
+  if (words.length < 2 || words.some((word) => word.includes(":"))) return false;
+  const companyWord = /^(realty|associates|assocs|group|partners|commercial|properties|property|capital|inc|llc|advisors|company|international|brokerage|development|banker|estate|real|services|partner)$/i;
+  if (words.some((word) => companyWord.test(word))) return false;
+  return words.every((word) => /^[A-Z][A-Za-z.'’-]+$/.test(word));
+}
+
+function tidyHouse(value: string) {
+  let house = value.replace(/\|/g, " ").replace(/\s+/g, " ").trim();
+  house = house.replace(/\s*[-–—]\s*$/, "").trim();
+  if (!house || /[;]/.test(house) || /sprinkler|year built|free rent/i.test(house)) return "";
+  const words = house.split(/\s+/);
+  while (words.length >= 3) {
+    const last = words[words.length - 1] ?? "";
+    const prev = words[words.length - 2] ?? "";
+    const rest = words.slice(0, -2).join(" ");
+    const nameLike = /^[A-Z][A-Za-z.'’-]+$/.test(last) && /^[A-Z][A-Za-z.'’-]+$/.test(prev) && !COMPANY.test(last) && !COMPANY.test(prev);
+    if (nameLike && COMPANY.test(rest)) words.splice(-2, 2);
+    else break;
+  }
+  if (words.length >= 2) {
+    const last = words[words.length - 1] ?? "";
+    const prev = words[words.length - 2] ?? "";
+    if (/^[A-Z][a-z]+$/.test(last) && !COMPANY.test(last) && /inc\.?|llc|l\.p\.?|brokerage|realty/i.test(prev) && COMPANY.test(words.slice(0, -1).join(" "))) words.pop();
+  }
+  house = words.join(" ").replace(/[,]+$/g, "").trim();
+  if (!house || house.length < 2 || house.length > 60 || !/[A-Za-z]/.test(house)) return "";
+  if (!COMPANY.test(house)) return "";
+  return displayFirm(house);
+}
+
+function housesOnLine(line: string) {
+  const dashes = [...line.matchAll(/\s+[-–—]\s+/g)];
+  const houses: string[] = [];
+  for (let index = 0; index < dashes.length; index += 1) {
+    const dash = dashes[index];
+    if (!dash || dash.index == null) continue;
+    const before = line.slice(0, dash.index).trim().split(/\s+/);
+    const person = [3, 2].map((size) => before.slice(-size).join(" ")).find((candidate) => looksLikePerson(candidate));
+    if (!person) continue;
+    const from = dash.index + dash[0].length;
+    let end = line.length;
+    const next = dashes[index + 1];
+    if (next?.index != null) {
+      const beforeNext = line.slice(0, next.index).trim().split(/\s+/);
+      const nextPerson = [3, 2].map((size) => beforeNext.slice(-size).join(" ")).find((candidate) => looksLikePerson(candidate));
+      if (nextPerson) {
+        const at = line.lastIndexOf(nextPerson, next.index);
+        if (at >= from) end = at;
+      }
+    }
+    const house = tidyHouse(line.slice(from, end));
+    if (house) houses.push(house);
+  }
+  return houses;
+}
+
+function compSquareFeet(line: string) {
+  const match = /comp\s*sf:\s*([\d,]+)/i.exec(line);
+  if (!match) return null;
+  return numberOf(match[1]);
+}
+
+export function readCompSummary(lines: string[]): { ok: true; result: DealRead } | { ok: false; error: string } {
+  const grouped = new Map<string, SharePaste>();
+  let expect: "listing" | "procuring" | "" = "";
+  let listing = "";
+  let procuring = "";
+  let counted = 0;
+  let skipped = 0;
+  function take(line: string) {
+    const houses = housesOnLine(line);
+    if (!houses.length || !expect) return false;
+    if (expect === "listing") {
+      listing = houses[0] ?? "";
+      if (houses[1] && !procuring) procuring = houses[1];
+    } else {
+      if (!listing && houses.length > 1) listing = houses[0] ?? "";
+      procuring = houses[houses.length - 1] ?? "";
+    }
+    expect = "";
+    return true;
+  }
+  for (const raw of lines) {
+    const line = raw.replace(/\s+/g, " ").trim();
+    if (!line) continue;
+    if (/listing\s+agent/i.test(line)) {
+      expect = "listing";
+      listing = "";
+      take(line);
+      continue;
+    }
+    if (/procuring\s+agent/i.test(line)) {
+      expect = "procuring";
+      procuring = "";
+      take(line);
+      continue;
+    }
+    if (expect && take(line)) continue;
+    const squareFeet = compSquareFeet(line);
+    if (squareFeet == null || squareFeet <= 0) continue;
+    const sides = [listing, procuring].filter(Boolean);
+    listing = "";
+    procuring = "";
+    expect = "";
+    if (!sides.length) {
+      skipped += 1;
+      continue;
+    }
+    for (const firm of sides) {
+      addHouse(grouped, firm, squareFeet, 1);
+      counted += 1;
+    }
+  }
+  const rows = [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
+  if (!rows.length) return { ok: false, error: "No comps had a Comp SF and an agent with a brokerage after the dash." };
+  return { ok: true, result: { mode: "sides", rows, counted, skipped } };
+}
+
 function addHouse(grouped: Map<string, SharePaste>, firm: string, squareFeet: number, deals: number) {
   const key = firmKey(firm) || firm.toLowerCase();
   const existing = grouped.get(key);

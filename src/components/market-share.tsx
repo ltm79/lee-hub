@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileDown } from "lucide-react";
-import { gridFromPdfItems, readDealGrid, type PdfTextItem } from "@/lib/market.share.deals";
+import { gridFromPdfItems, readCompSummary, readDealGrid, type PdfTextItem } from "@/lib/market.share.deals";
 import { listShare, replaceShareMany } from "@/lib/market.share.functions";
 import { SHARE_MARKETS } from "@/lib/market.places";
 import {
@@ -165,6 +165,14 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
     const pdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
     let grid: unknown[][];
     if (pdf) {
+      const lines = await linesFromPdf(file);
+      const summary = readCompSummary(lines);
+      if (summary.ok) {
+        const rolled = collapsePaste(summary.result.rows);
+        setDraft(draftFrom(rolled));
+        setNotice(`Tabulated ${summary.result.counted.toLocaleString()} sides from Comp SF into ${rolled.length} lines, including Other${summary.result.skipped ? `. ${summary.result.skipped} comps had no brokerage after the dash` : ""}. Change any total, then save.`);
+        return;
+      }
       grid = await gridFromPdf(file);
     } else {
       const XLSX = await import("xlsx");
@@ -331,7 +339,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
         <section className="mt-4 rounded-xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Upload this selection</h2>
           <p className="mt-1 text-sm text-muted">
-            Upload an Excel or PDF deal report. It is saved to every market, year, and quarter turned on above
+            Upload an Excel file or a comp-summary PDF. On the PDF, square feet come from Comp SF, and the brokerage is the name after the dash on Listing Agent or Procuring Agent. It is saved to every market, year, and quarter turned on above
             {slotCount === 1 ? " (1 period)." : ` (${slotCount} periods).`}
             {" "}Leave quarters off to store one full-year total. Major houses stay on their own line, and everyone else is totaled as Other. Change the totals before they are saved. Saving replaces what is already stored for those periods.
           </p>
@@ -465,6 +473,36 @@ function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () 
       {label}
     </button>
   );
+}
+
+async function linesFromPdf(file: File) {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const worker = await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url");
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const lines: string[] = [];
+  for (let number = 1; number <= Math.min(doc.numPages, 80); number += 1) {
+    const page = await doc.getPage(number);
+    const content = await page.getTextContent();
+    const items = (content.items as PdfTextItem[]).flatMap((item) => {
+      const str = item.str?.replace(/\s+/g, " ").trim() ?? "";
+      const x = item.transform?.[4];
+      const y = item.transform?.[5];
+      if (!str || typeof x !== "number" || typeof y !== "number") return [];
+      return [{ str, x, y }];
+    });
+    const bands: { y: number; cells: { str: string; x: number }[] }[] = [];
+    for (const item of items) {
+      const band = bands.find((row) => Math.abs(row.y - item.y) < 2);
+      if (band) band.cells.push(item);
+      else bands.push({ y: item.y, cells: [item] });
+    }
+    bands.sort((a, b) => b.y - a.y);
+    for (const band of bands) {
+      lines.push(band.cells.sort((a, b) => a.x - b.x).map((cell) => cell.str).join(" "));
+    }
+  }
+  return lines;
 }
 
 async function gridFromPdf(file: File) {
