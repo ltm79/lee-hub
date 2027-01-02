@@ -122,6 +122,37 @@ export function readDealGrid(grid: unknown[][]): { ok: true; result: DealRead } 
   return { ok: true, result: { mode: totals ? "totals" : "sides", rows, counted, skipped } };
 }
 
+export type PdfTextItem = { str?: string; transform?: number[]; width?: number };
+
+export function gridFromPdfItems(items: PdfTextItem[]): string[][] {
+  const placed = items.flatMap((item) => {
+    const str = item.str?.replace(/\s+/g, " ").trim() ?? "";
+    const x = item.transform?.[4];
+    const y = item.transform?.[5];
+    if (!str || typeof x !== "number" || typeof y !== "number") return [];
+    return [{ str, x, y, width: item.width ?? str.length * 4.5 }];
+  });
+  const bands: { y: number; cells: { str: string; x: number; width: number }[] }[] = [];
+  for (const item of placed.sort((a, b) => b.y - a.y || a.x - b.x)) {
+    const band = bands.find((row) => Math.abs(row.y - item.y) < 3);
+    if (band) band.cells.push(item);
+    else bands.push({ y: item.y, cells: [item] });
+  }
+  return bands.map((band) => {
+    const cells = band.cells.sort((a, b) => a.x - b.x);
+    const merged: string[] = [];
+    let end = -1;
+    for (const cell of cells) {
+      if (merged.length && cell.x - end < 8) {
+        const last = merged[merged.length - 1] ?? "";
+        merged[merged.length - 1] = `${last}${cell.str.startsWith(",") || cell.str.startsWith("%") ? "" : " "}${cell.str}`;
+      } else merged.push(cell.str);
+      end = Math.max(end, cell.x + cell.width);
+    }
+    return merged;
+  });
+}
+
 function addHouse(grouped: Map<string, SharePaste>, firm: string, squareFeet: number, deals: number) {
   const key = firmKey(firm) || firm.toLowerCase();
   const existing = grouped.get(key);

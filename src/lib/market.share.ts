@@ -114,22 +114,44 @@ export function standings(rows: ShareRow[]): ShareStanding[] {
     }));
 }
 
-export function periodRows(rows: ShareRow[], market: string, year: number, quarter: number | "year") {
-  const scoped = rows.filter((row) => row.market === market && row.year === year);
-  if (quarter !== "year") return { rows: scoped.filter((row) => row.quarter === quarter), rolled: false };
-  const annual = scoped.filter((row) => row.quarter === 0);
-  if (annual.length) return { rows: annual, rolled: false };
-  const byFirm = new Map<string, ShareRow>();
-  for (const row of scoped.filter((item) => item.quarter >= 1)) {
-    const existing = byFirm.get(row.firm);
+export function scopeShare(rows: ShareRow[], markets: string[], years: number[], quarters: number[]) {
+  const marketSet = new Set(markets);
+  const yearSet = new Set(years);
+  const quarterSet = new Set(quarters.filter((quarter) => quarter >= 1 && quarter <= 4));
+  const picked: ShareRow[] = [];
+  let rolled = false;
+  for (const market of marketSet) {
+    for (const year of yearSet) {
+      const scoped = rows.filter((row) => row.market === market && row.year === year);
+      if (quarterSet.size) {
+        picked.push(...scoped.filter((row) => quarterSet.has(row.quarter)));
+        continue;
+      }
+      const annual = scoped.filter((row) => row.quarter === 0);
+      if (annual.length) {
+        picked.push(...annual);
+        continue;
+      }
+      const quarterly = scoped.filter((row) => row.quarter >= 1 && row.quarter <= 4);
+      if (quarterly.length) {
+        picked.push(...quarterly);
+        rolled = true;
+      }
+    }
+  }
+  const grouped = new Map<string, ShareRow>();
+  for (const row of picked) {
+    const key = row.firm.toLowerCase();
+    const existing = grouped.get(key);
     if (!existing) {
-      byFirm.set(row.firm, { ...row, id: `${row.market}-${year}-rolled-${row.firm}`, quarter: 0 });
+      grouped.set(key, { ...row, id: `scope-${key}`, quarter: 0 });
       continue;
     }
     existing.squareFeet += row.squareFeet;
     existing.deals += row.deals;
   }
-  return { rows: [...byFirm.values()], rolled: byFirm.size > 0 };
+  const slices = marketSet.size * yearSet.size * Math.max(quarterSet.size, 1);
+  return { rows: [...grouped.values()], rolled, combined: slices > 1 || rolled };
 }
 
 function amount(value: string) {

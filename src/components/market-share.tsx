@@ -1,13 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileDown } from "lucide-react";
-import { readDealGrid } from "@/lib/market.share.deals";
-import { listShare, replaceShare } from "@/lib/market.share.functions";
+import { gridFromPdfItems, readDealGrid, type PdfTextItem } from "@/lib/market.share.deals";
+import { listShare, replaceShareMany } from "@/lib/market.share.functions";
+import { SHARE_MARKETS } from "@/lib/market.places";
 import {
   collapsePaste,
   collapseShare,
   firmColor,
   isLee,
-  periodRows,
+  scopeShare,
   standings,
   type SharePaste,
   type ShareRow,
@@ -39,10 +40,10 @@ function draftFrom(rows: SharePaste[]): DraftHouse[] {
 export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; homeMarket?: string }) {
   const [rows, setRows] = useState<ShareRow[] | null>(null);
   const [error, setError] = useState("");
-  const [market, setMarket] = useState("");
-  const [year, setYear] = useState(0);
-  const [span, setSpan] = useState<"year" | "quarter">("year");
-  const [quarter, setQuarter] = useState(1);
+  const [marketsOn, setMarketsOn] = useState<string[]>([]);
+  const [yearsOn, setYearsOn] = useState<number[]>([]);
+  const [quartersOn, setQuartersOn] = useState<number[]>([]);
+  const [seeded, setSeeded] = useState(false);
   const [draft, setDraft] = useState<DraftHouse[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -70,19 +71,40 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
     reload();
   }, []);
 
-  const markets = useMemo(() => [...new Set((rows ?? []).map((row) => row.market))].sort(), [rows]);
-  const chosenMarket = markets.includes(market) ? market : markets.includes(homeMarket) ? homeMarket : (markets[0] ?? "San Gabriel Valley");
-  const years = useMemo(
-    () => [...new Set((rows ?? []).filter((row) => row.market === chosenMarket).map((row) => row.year))].sort((a, b) => b - a),
-    [rows, chosenMarket],
-  );
-  const chosenYear = years.includes(year) ? year : (years[0] ?? new Date().getFullYear());
-  const period = periodRows(rows ?? [], chosenMarket, chosenYear, span === "year" ? "year" : quarter);
+  const marketOptions = useMemo(() => {
+    const known = new Set<string>(SHARE_MARKETS.map((market) => market.id));
+    const extra = [...new Set((rows ?? []).map((row) => row.market).filter((name) => name && !known.has(name)))].sort();
+    return [...SHARE_MARKETS.map((market) => ({ id: market.id, label: market.label })), ...extra.map((id) => ({ id, label: id }))];
+  }, [rows]);
+  const yearOptions = useMemo(() => {
+    const years = new Set<number>([2025, 2026, 2027]);
+    for (const row of rows ?? []) if (row.year >= 1990) years.add(row.year);
+    return [...years].sort((a, b) => b - a);
+  }, [rows]);
+  const chosenMarkets = marketsOn.filter((id) => marketOptions.some((market) => market.id === id));
+  const chosenYears = yearsOn.filter((year) => yearOptions.includes(year)).sort((a, b) => a - b);
+  const chosenQuarters = quartersOn.filter((quarter) => quarter >= 1 && quarter <= 4).sort((a, b) => a - b);
+
+  useEffect(() => {
+    if (!rows || seeded) return;
+    const home = marketOptions.some((market) => market.id === homeMarket) ? homeMarket : "San Gabriel Valley";
+    const present = rows.filter((row) => row.market === home).map((row) => row.year);
+    const latest = present.sort((a, b) => b - a)[0] ?? 2026;
+    setMarketsOn([home]);
+    setYearsOn([yearOptions.includes(latest) ? latest : 2026]);
+    setSeeded(true);
+  }, [rows, seeded, homeMarket, marketOptions, yearOptions]);
+
+  const period = scopeShare(rows ?? [], chosenMarkets, chosenYears, chosenQuarters);
   const board = standings(collapseShare(period.rows));
   const lee = board.find((row) => isLee(row.firm));
   const totalSf = board.reduce((sum, row) => sum + row.squareFeet, 0);
   const totalDeals = board.reduce((sum, row) => sum + row.deals, 0);
-  const periodName = span === "year" ? String(chosenYear) : `Q${quarter} ${chosenYear}`;
+  const marketName = labelList(chosenMarkets.map((id) => marketOptions.find((market) => market.id === id)?.label ?? id));
+  const yearName = chosenYears.length ? chosenYears.join(", ") : "No year";
+  const quarterName = chosenQuarters.length ? chosenQuarters.map((quarter) => `Q${quarter}`).join(", ") : "Full year";
+  const periodName = `${marketName} · ${yearName} · ${quarterName}`;
+  const slotCount = chosenMarkets.length * chosenYears.length * Math.max(chosenQuarters.length, 1);
   const fromLeePro = board.length > 0 && board.every((row) => row.source === "leepro");
 
   function clearDraft() {
@@ -120,8 +142,8 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
     }
     setSaving(true);
     setNotice("");
-    const result = await replaceShare({
-      data: { market: chosenMarket, year: chosenYear, quarter: span === "year" ? 0 : quarter, rows: incoming },
+    const result = await replaceShareMany({
+      data: { markets: chosenMarkets, years: chosenYears, quarters: chosenQuarters, rows: incoming },
     }).catch(() => ({ ok: false as const, error: "Market share could not be saved." }));
     setSaving(false);
     if (!result.ok) {
@@ -129,19 +151,32 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       return;
     }
     setDraft(null);
-    setNotice(`Saved ${result.saved} houses for ${periodName}.`);
+    setNotice(`Saved ${result.saved} houses across ${result.periods} ${result.periods === 1 ? "period" : "periods"}.`);
     reload();
   }
 
+  function toggle(list: string[], value: string, keepOne: boolean) {
+    const has = list.includes(value);
+    if (has && keepOne && list.length === 1) return list;
+    return has ? list.filter((item) => item !== value) : [...list, value];
+  }
+
   async function onDealFile(file: File) {
-    const XLSX = await import("xlsx");
-    const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
-    const sheet = book.Sheets[book.SheetNames[0] ?? ""];
-    if (!sheet) {
-      setNotice("That workbook has no sheet.");
-      return;
+    const pdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+    let grid: unknown[][];
+    if (pdf) {
+      grid = await gridFromPdf(file);
+    } else {
+      const XLSX = await import("xlsx");
+      const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+      const sheet = book.Sheets[book.SheetNames[0] ?? ""];
+      if (!sheet) {
+        setNotice("That workbook has no sheet.");
+        return;
+      }
+      grid = XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" }) as unknown[][];
     }
-    const parsed = readDealGrid(XLSX.utils.sheet_to_json(sheet, { header: 1, raw: true, defval: "" }) as unknown[][]);
+    const parsed = readDealGrid(grid);
     if (!parsed.ok) {
       setNotice(parsed.error);
       return;
@@ -157,7 +192,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
     setExporting(true);
     setNotice("");
     try {
-      await downloadSharePdf({ market: chosenMarket, periodName, board, totalSf, totalDeals, fromLeePro, rolled: period.rolled });
+      await downloadSharePdf({ market: marketName, periodName, board, totalSf, totalDeals, fromLeePro, rolled: period.rolled || period.combined });
     } catch {
       setNotice("The PDF could not be built.");
     } finally {
@@ -174,8 +209,9 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           <p className="text-[11px] font-semibold uppercase tracking-widest text-deep">Market share</p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight text-ink">Deals completed</h1>
           <p className="mt-1 text-sm text-muted">
-            {chosenMarket} · {periodName} · Share of square feet
-            {period.rolled ? " · rolled up from the quarters on file" : ""}
+            {marketName} · {periodName.replace(`${marketName} · `, "")} · Share of square feet
+            {period.rolled ? " · year rolled up from the quarters on file" : ""}
+            {period.combined && !period.rolled ? " · combined from the periods you selected" : ""}
           </p>
         </div>
         <button
@@ -189,74 +225,54 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
         </button>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-2 rounded-xl bg-white p-2 shadow-card sm:grid-cols-4">
-        <label className="grid gap-1 text-[11px] font-medium text-muted">
-          Market
-          <select
-            value={chosenMarket}
-            onChange={(event) => {
-              clearDraft();
-              setMarket(event.target.value);
-            }}
-            className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink"
-          >
-            {(markets.length ? markets : [chosenMarket]).map((name) => (
-              <option key={name} value={name}>{name}</option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-[11px] font-medium text-muted">
-          Show
-          <select
-            value={span}
-            onChange={(event) => {
-              clearDraft();
-              setSpan(event.target.value === "quarter" ? "quarter" : "year");
-            }}
-            className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink"
-          >
-            <option value="year">Year</option>
-            <option value="quarter">Quarter</option>
-          </select>
-        </label>
-        <label className="grid gap-1 text-[11px] font-medium text-muted">
-          Year
-          <select
-            value={chosenYear}
-            onChange={(event) => {
-              clearDraft();
-              setYear(Number(event.target.value));
-            }}
-            className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink"
-          >
-            {(years.length ? years : [chosenYear]).map((value) => (
-              <option key={value} value={value}>{value}</option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-[11px] font-medium text-muted">
-          Quarter
-          <select
-            value={quarter}
-            disabled={span === "year"}
-            onChange={(event) => {
-              clearDraft();
-              setQuarter(Number(event.target.value));
-            }}
-            className="h-10 rounded-lg border border-transparent bg-surface px-3 text-sm font-medium text-ink disabled:opacity-50"
-          >
-            {[1, 2, 3, 4].map((value) => (
-              <option key={value} value={value}>Q{value}</option>
-            ))}
-          </select>
-        </label>
+      <div className="mt-4 grid gap-3 rounded-xl bg-white p-3 shadow-card">
+        <FilterRow label="Markets">
+          {marketOptions.map((item) => (
+            <Chip
+              key={item.id}
+              on={chosenMarkets.includes(item.id)}
+              label={item.label}
+              onClick={() => {
+                clearDraft();
+                setMarketsOn((current) => toggle(current, item.id, true));
+              }}
+            />
+          ))}
+        </FilterRow>
+        <FilterRow label="Years">
+          {yearOptions.map((value) => (
+            <Chip
+              key={value}
+              on={chosenYears.includes(value)}
+              label={String(value)}
+              onClick={() => {
+                clearDraft();
+                setYearsOn((current) => toggle(current.map(String), String(value), true).map(Number));
+              }}
+            />
+          ))}
+        </FilterRow>
+        <FilterRow label="Quarters">
+          {[1, 2, 3, 4].map((value) => (
+            <Chip
+              key={value}
+              on={chosenQuarters.includes(value)}
+              label={`Q${value}`}
+              onClick={() => {
+                clearDraft();
+                setQuartersOn((current) => toggle(current.map(String), String(value), false).map(Number));
+              }}
+            />
+          ))}
+          <span className="text-xs text-muted">None selected uses the full year.</span>
+        </FilterRow>
       </div>
 
       {error ? <p className="mt-4 text-sm text-red-deep">{error}</p> : null}
 
       {!board.length ? (
         <p className="mt-8 text-sm text-muted">
-          No share for {chosenMarket} in {periodName}. An administrator can paste the houses for this period.
+          No share for {periodName}. An administrator can upload the deal report for the markets, years, and quarters selected above.
         </p>
       ) : (
         <section className="mt-5 overflow-hidden rounded-xl border border-line bg-surface shadow-card">
@@ -313,15 +329,17 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
 
       {isAdmin ? (
         <section className="mt-4 rounded-xl border border-line bg-surface p-4 shadow-card">
-          <h2 className="text-sm font-semibold text-ink">Build {periodName}</h2>
+          <h2 className="text-sm font-semibold text-ink">Upload this selection</h2>
           <p className="mt-1 text-sm text-muted">
-            Upload the deal report for {periodName}. Each brokerage on a row counts as a side. Major houses stay on their own line, and everyone else is totaled as Other. Change the totals before they go on the report.
+            Upload an Excel or PDF deal report. It is saved to every market, year, and quarter turned on above
+            {slotCount === 1 ? " (1 period)." : ` (${slotCount} periods).`}
+            {" "}Leave quarters off to store one full-year total. Major houses stay on their own line, and everyone else is totaled as Other. Change the totals before they are saved. Saving replaces what is already stored for those periods.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <input
               ref={fileRef}
               type="file"
-              accept=".xlsx,.xls,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              accept=".xlsx,.xls,.csv,.pdf,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
               className="max-w-full text-sm text-ink file:mr-3 file:h-10 file:rounded-lg file:border-0 file:bg-ink file:px-4 file:text-sm file:font-semibold file:text-white"
               onChange={(event) => {
                 const file = event.target.files?.[0];
@@ -406,7 +424,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
                   onClick={() => void savePeriod()}
                   className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50"
                 >
-                  {saving ? "Saving…" : `Save ${periodName}`}
+                  {saving ? "Saving…" : slotCount === 1 ? "Save this period" : `Save ${slotCount} periods`}
                 </button>
                 <button type="button" onClick={clearDraft} className="h-10 px-2 text-sm text-muted hover:text-ink">
                   Cancel
@@ -419,6 +437,48 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       ) : notice ? <p className="mt-3 text-sm text-ink-soft">{notice}</p> : null}
     </div>
   );
+}
+
+function labelList(items: string[]) {
+  if (!items.length) return "No market";
+  if (items.length <= 3) return items.join(", ");
+  return `${items.slice(0, 2).join(", ")} +${items.length - 2}`;
+}
+
+function FilterRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <p className="w-20 shrink-0 text-[11px] font-medium text-muted">{label}</p>
+      {children}
+    </div>
+  );
+}
+
+function Chip({ on, label, onClick }: { on: boolean; label: string; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={`h-9 rounded-lg px-3 text-sm font-medium ${on ? "bg-crimson text-white" : "bg-surface text-ink shadow-card"}`}
+    >
+      {label}
+    </button>
+  );
+}
+
+async function gridFromPdf(file: File) {
+  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
+  const worker = await import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?url");
+  pdfjs.GlobalWorkerOptions.workerSrc = worker.default;
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+  const grid: string[][] = [];
+  for (let number = 1; number <= Math.min(doc.numPages, 30); number += 1) {
+    const page = await doc.getPage(number);
+    const content = await page.getTextContent();
+    grid.push(...gridFromPdfItems(content.items as PdfTextItem[]));
+  }
+  return grid;
 }
 
 async function downloadSharePdf({
