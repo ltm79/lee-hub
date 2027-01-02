@@ -472,7 +472,7 @@ function AgentPairs({
   const shown = Math.max(opened, slotCount(answers, prefix, 3, 1));
   return (
     <div>
-      <h3 className="mb-3 font-serif text-xl">{title}</h3>
+      <h3 className="mb-3 text-base font-semibold">{title}</h3>
       <div className="grid gap-3">
         {Array.from({ length: shown }, (_, index) => {
           const n = index + 1;
@@ -610,11 +610,11 @@ function RentSchedule({ answers, set }: { answers: Answers; set: SetAnswer }) {
       <div className="flex flex-wrap gap-6 border-t border-line pt-3">
         <p>
           <span className="block text-sm text-ink-soft">Total consideration</span>
-          <span className="font-serif text-2xl tabular-nums">{math.any ? dollars(math.consideration) : "—"}</span>
+          <span className="text-2xl font-semibold tabular-nums">{math.any ? dollars(math.consideration) : "—"}</span>
         </p>
         <p>
           <span className="block text-sm text-ink-soft">Total commission</span>
-          <span className="font-serif text-2xl tabular-nums">{math.any ? dollars(math.commission) : "—"}</span>
+          <span className="text-2xl font-semibold tabular-nums">{math.any ? dollars(math.commission) : "—"}</span>
         </p>
       </div>
     </div>
@@ -976,7 +976,7 @@ function Party({
   const contactKey = `${prefix}Contact`;
   return (
     <div className="grid gap-3 rounded-md border border-line p-3">
-      <h3 className="font-serif text-xl">{title}</h3>
+      <h3 className="text-base font-semibold">{title}</h3>
       <Field name={nameKey} label="Name" value={read(answers, nameKey)} onChange={(value) => set(nameKey, value)} />
       <Field name={contactKey} label="Contact" value={read(answers, contactKey)} onChange={(value) => set(contactKey, value)} />
     </div>

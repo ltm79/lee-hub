@@ -256,13 +256,13 @@ export function Card({
   action?: ReactNode;
 }) {
   return (
-    <section className="rounded-lg border border-line bg-card p-4 sm:p-5">
+    <section className="rounded-2xl bg-surface p-4 shadow-card sm:p-5">
       <div className="mb-4 flex items-start justify-between gap-3">
         <div>
           {eyebrow ? (
-            <p className="text-xs font-semibold uppercase tracking-widest text-red">{eyebrow}</p>
+            <p className="text-sm font-medium text-crimson">{eyebrow}</p>
           ) : null}
-          <h2 className="font-serif text-2xl text-ink">{title}</h2>
+          <h2 className="text-lg font-semibold tracking-tight text-ink">{title}</h2>
         </div>
         {action}
       </div>
@@ -278,7 +278,7 @@ export function PrimaryButton({
   return (
     <button
       type="button"
-      className={`inline-flex h-11 items-center justify-center gap-2 rounded-md bg-red px-4 text-sm font-semibold text-card hover:bg-red-deep disabled:opacity-50 ${className}`}
+      className={`inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-crimson px-4 text-sm font-semibold text-white hover:bg-deep disabled:opacity-50 ${className}`}
       {...props}
     />
   );
@@ -291,7 +291,7 @@ export function SecondaryButton({
   return (
     <button
       type="button"
-      className={`inline-flex h-11 items-center justify-center gap-2 rounded-md border border-line-strong bg-card px-4 text-sm font-semibold text-ink hover:border-ink disabled:opacity-50 ${className}`}
+      className={`inline-flex h-11 items-center justify-center gap-2 rounded-lg border border-line bg-surface px-4 text-sm font-semibold text-ink shadow-card hover:border-deep disabled:opacity-50 ${className}`}
       {...props}
     />
   );

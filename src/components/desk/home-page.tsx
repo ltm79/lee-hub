@@ -9,7 +9,7 @@ import { useMember } from "@/lib/desk/use-member";
 import { listLinkedAgents, listSubmitted, type SubmittedRow } from "@/lib/desk/people";
 import { hydrateSubmitted } from "@/lib/desk/review";
 import { PrimaryButton, SecondaryButton } from "@/components/desk/ui";
-import { RedirectToSignIn, UserButton } from "@/lib/auth/gates";
+import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 
 const ICONS = {
@@ -100,11 +100,8 @@ export function HomePage() {
   if (!member) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-16">
-        <h1 className="font-serif text-4xl">This login is not on the desk</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">This login is not on the desk</h1>
         <p className="mt-3 text-ink-soft">Ask an admin for a username and password.</p>
-        <div className="mt-6">
-          <UserButton />
-        </div>
       </main>
     );
   }
@@ -113,30 +110,25 @@ export function HomePage() {
   const filing = role === "agent" || role === "assistant";
 
   return (
-    <div className="min-h-screen">
-      <div className="h-1 bg-red" />
-      <header className="border-b border-line bg-card">
-        <div className="mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs font-semibold uppercase tracking-widest text-red">Lee & Associates</p>
-            <UserButton />
-          </div>
-          <h1 className="mt-2 font-serif text-4xl text-ink sm:text-5xl">Deal Desk</h1>
-          <p className="mt-3 max-w-2xl text-base text-ink-soft">
-            {role === "assistant"
-              ? "File a voucher on an agent's login. Staff see it after you mark it submitted."
-              : role === "staff" || role === "admin"
-                ? "Submitted vouchers from every agent land here, with the backup files attached to them."
-                : "Your drafts stay on this login. Start a voucher here and it is waiting the next time you sign in."}
-          </p>
-        </div>
-      </header>
+    <div>
+      <p className="text-sm font-medium text-crimson">Deal submission</p>
+      <h1 className="mt-2 text-3xl font-semibold tracking-tight">Deal Desk</h1>
+      <p className="mt-2 max-w-xl text-muted">
+        {role === "assistant"
+          ? "File a voucher on an agent's login. Staff see it after you mark it submitted."
+          : role === "staff" || role === "admin"
+            ? "Submitted vouchers from every agent land here, with the backup files attached to them."
+            : "Your drafts stay on this login. Start a voucher here and it is waiting the next time you sign in."}
+      </p>
 
-      <main className="mx-auto grid max-w-6xl gap-8 px-4 py-6 sm:px-6 sm:py-8">
+      <div className="mt-10 grid gap-10">
         {saveError ? <p className="text-sm text-red-deep">{saveError}</p> : null}
         {office ? (
           <section>
-            <h2 className="font-serif text-2xl">Submitted</h2>
+            <h2 className="flex items-center gap-3 text-lg font-semibold">
+              <span className="h-0.5 w-6 rounded-full bg-crimson" />
+              Submitted
+            </h2>
             <p className="mt-2 max-w-2xl text-sm text-muted">
               Agents still finish their own drafts. This list is only what they have marked submitted.
             </p>
@@ -147,7 +139,7 @@ export function HomePage() {
                   value={agentFilter}
                   onChange={(event) => setAgentFilter(event.target.value)}
                   aria-label="Filter by agent"
-                  className="h-11 rounded-md border border-line bg-card px-3 text-sm"
+                  className="h-11 rounded-lg border border-line bg-surface px-3 text-sm shadow-card"
                 >
                   <option value="all">All agents</option>
                   {agents.map(([username, name]) => (
@@ -165,12 +157,12 @@ export function HomePage() {
             ) : (
               <ul className="mt-4 grid gap-2">
                 {shownSubmitted.map((packet) => (
-                  <li key={packet.id} className="rounded-lg border border-line bg-card p-4">
-                    <p className="text-xs font-semibold uppercase tracking-widest text-red">
+                  <li key={packet.id} className="rounded-2xl bg-surface p-4 shadow-card">
+                    <p className="text-sm font-medium text-crimson">
                       {KIND_META[packet.kind].short} · {packet.agentName}
                       {packet.office ? ` · ${packet.office}` : ""}
                     </p>
-                    <h3 className="font-serif text-2xl">{packetTitle(packet)}</h3>
+                    <h3 className="mt-1 text-lg font-semibold tracking-tight">{packetTitle(packet)}</h3>
                     <p className="text-sm text-muted">
                       {packet.username}
                       {packet.answers.city ? ` · ${packet.answers.city}` : ""}
@@ -197,7 +189,10 @@ export function HomePage() {
         {filing ? (
         <>
         <section>
-          <h2 className="font-serif text-2xl">New voucher</h2>
+          <h2 className="flex items-center gap-3 text-lg font-semibold">
+            <span className="h-0.5 w-6 rounded-full bg-crimson" />
+            New voucher
+          </h2>
           {role === "assistant" ? (
             linkedAgents.length === 0 ? (
               <p className="mt-3 text-sm text-muted">An administrator has not linked you to an agent yet.</p>
@@ -207,7 +202,7 @@ export function HomePage() {
                 <select
                   value={forAgent}
                   onChange={(event) => setForAgent(event.target.value)}
-                  className="mt-2 h-11 w-full rounded-md border border-line bg-card px-3 text-sm font-normal"
+                  className="mt-2 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm font-normal shadow-card"
                 >
                   {linkedAgents.map((agent) => (
                     <option key={agent.userId} value={agent.userId}>
@@ -224,11 +219,13 @@ export function HomePage() {
               const meta = KIND_META[kind];
               const Icon = ICONS[kind];
               return (
-                <article key={kind} className="flex flex-col rounded-lg border border-line bg-card p-4">
-                  <Icon className="size-5 text-red" aria-hidden="true" />
-                  <h3 className="mt-3 font-serif text-2xl">{meta.short}</h3>
-                  <p className="mt-1 text-xs font-medium uppercase tracking-widest text-muted">{meta.pages}</p>
-                  <p className="mt-2 flex-1 text-sm text-ink-soft">{meta.blurb}</p>
+                <article key={kind} className="flex flex-col rounded-2xl bg-surface p-4 shadow-card">
+                  <span className="grid size-9 place-items-center rounded-xl bg-blush text-crimson">
+                    <Icon className="size-4" aria-hidden="true" />
+                  </span>
+                  <h3 className="mt-3 text-base font-semibold">{meta.short}</h3>
+                  <p className="mt-1 text-sm text-muted">{meta.pages}</p>
+                  <p className="mt-2 flex-1 text-sm text-muted">{meta.blurb}</p>
                   <PrimaryButton className="mt-4 w-full" onClick={() => openNew(kind)}>
                     Start
                   </PrimaryButton>
@@ -239,9 +236,10 @@ export function HomePage() {
         </section>
 
         <section>
-          <div className="flex flex-wrap items-end justify-between gap-3">
-            <h2 className="font-serif text-2xl">Vouchers</h2>
-          </div>
+          <h2 className="flex items-center gap-3 text-lg font-semibold">
+            <span className="h-0.5 w-6 rounded-full bg-crimson" />
+            Vouchers
+          </h2>
           <p className="mt-2 max-w-2xl text-sm text-muted">
             {role === "assistant"
               ? "These vouchers stay on the agent's login. Marking one submitted is what staff can open."
@@ -251,9 +249,9 @@ export function HomePage() {
           {!ready ? (
             <p className="mt-6 text-sm text-muted">Loading saved vouchers…</p>
           ) : packets.length === 0 ? (
-            <div className="mt-4 rounded-lg border border-dashed border-line-strong bg-card px-4 py-8 text-center">
-              <p className="font-serif text-2xl">No vouchers yet</p>
-              <p className="mx-auto mt-2 max-w-md text-sm text-ink-soft">
+            <div className="mt-4 rounded-2xl bg-surface px-4 py-8 text-center shadow-card">
+              <p className="text-lg font-semibold">No vouchers yet</p>
+              <p className="mx-auto mt-2 max-w-md text-sm text-muted">
                 Start a blank voucher. It stays on this login until you mark it submitted.
               </p>
             </div>
@@ -264,7 +262,7 @@ export function HomePage() {
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search address or city"
-                  className="h-11 w-full rounded-md border border-line bg-card px-3 text-sm sm:max-w-xs"
+                  className="h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm shadow-card sm:max-w-xs"
                   aria-label="Search vouchers"
                 />
                 <div className="flex gap-2">
@@ -280,8 +278,8 @@ export function HomePage() {
                       type="button"
                       aria-pressed={filter === id}
                       onClick={() => setFilter(id)}
-                      className={`h-11 rounded-md border px-3 text-sm font-medium ${
-                        filter === id ? "border-ink bg-ink text-card" : "border-line bg-card text-ink"
+                      className={`h-11 rounded-lg px-3 text-sm font-medium ${
+                        filter === id ? "bg-crimson text-white" : "bg-surface text-ink shadow-card"
                       }`}
                     >
                       {label}
@@ -294,17 +292,17 @@ export function HomePage() {
               ) : (
                 <ul className="grid gap-2">
                   {visible.map((packet) => (
-                    <li key={packet.id} className="rounded-lg border border-line bg-card p-4">
+                    <li key={packet.id} className="rounded-2xl bg-surface p-4 shadow-card">
                       <div className="flex flex-wrap items-start justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="text-xs font-semibold uppercase tracking-widest text-red">
+                          <p className="text-sm font-medium text-crimson">
                             {KIND_META[packet.kind].short}
                             {packet.answers.sample === "1" ? " · Sample" : ""}
                             {role === "assistant"
                               ? ` · ${linkedAgents.find((agent) => agent.userId === packet.ownerId)?.name ?? "Agent"}`
                               : ""}
                           </p>
-                          <h3 className="truncate font-serif text-2xl">{packetTitle(packet)}</h3>
+                          <h3 className="truncate text-lg font-semibold tracking-tight">{packetTitle(packet)}</h3>
                           <p className="text-sm text-muted">
                             {packet.answers.city ? `${packet.answers.city} · ` : ""}
                             {packet.status === "submitted" ? "Submitted" : "Draft"}
@@ -333,7 +331,7 @@ export function HomePage() {
                               type="button"
                               aria-label={`Delete ${packetTitle(packet)}`}
                               onClick={() => setPendingDelete(packet.id)}
-                              className="inline-flex size-11 items-center justify-center rounded-md border border-line text-ink-soft"
+                              className="inline-flex size-11 items-center justify-center rounded-lg bg-surface text-muted shadow-card"
                             >
                               <Trash2 className="size-4" aria-hidden="true" />
                             </button>
@@ -350,10 +348,10 @@ export function HomePage() {
         </section>
         </>
         ) : null}
-      </main>
-      <footer className="mx-auto max-w-6xl px-4 pb-10 text-xs text-muted sm:px-6">
+      </div>
+      <p className="mt-12 text-sm text-faint">
         500 Citadel Dr. #140, Commerce · 13181 Crossroads Pkwy N #300, City of Industry
-      </footer>
+      </p>
     </div>
   );
 }

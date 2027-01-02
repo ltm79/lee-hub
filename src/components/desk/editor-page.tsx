@@ -12,7 +12,7 @@ import { useMember } from "@/lib/desk/use-member";
 import { hydrateSubmitted } from "@/lib/desk/review";
 import { sectionsFor, VoucherSection } from "@/components/desk/forms";
 import { PrimaryButton, SecondaryButton } from "@/components/desk/ui";
-import { RedirectToSignIn, UserButton } from "@/lib/auth/gates";
+import { RedirectToSignIn } from "@/lib/auth/gates";
 import { useCurrentUserState } from "@/lib/auth/use-current-user";
 
 export function EditorPage({ id }: { id: string }) {
@@ -92,7 +92,7 @@ export function EditorPage({ id }: { id: string }) {
   if (!packet) {
     return (
       <main className="mx-auto max-w-3xl px-4 py-16">
-        <h1 className="font-serif text-4xl">This voucher is not on your account</h1>
+        <h1 className="text-3xl font-semibold tracking-tight">This voucher is not on your account</h1>
         <p className="mt-3 text-ink-soft">Drafts follow the agent who signed in, not the browser.</p>
         <Link to="/deals" className="mt-6 inline-flex h-11 items-center font-semibold text-red">
           Back to Deal Desk
@@ -192,55 +192,51 @@ export function EditorPage({ id }: { id: string }) {
   }
 
   return (
-    <div className="min-h-screen">
-      <div className="h-1 bg-red" />
-      <header className="sticky top-0 z-20 border-b border-line bg-paper">
-        <div className="mx-auto max-w-3xl px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-3">
-            <Link to="/deals" className="inline-flex h-11 shrink-0 items-center gap-2 text-sm font-semibold text-ink">
-              <ArrowLeft className="size-4" aria-hidden="true" />
-              Desk
-            </Link>
-            <div className="min-w-0 flex-1">
-              {title ? <p className="truncate text-sm font-semibold text-ink">{title}</p> : null}
-              <p className="truncate text-xs text-muted">
-                {meta.short} · {packet.status === "submitted" ? "Submitted" : "Draft"}
-                {files.length ? ` · ${files.length} file${files.length === 1 ? "" : "s"}` : ""}
-              </p>
-            </div>
+    <div>
+      <header className="sticky top-0 z-20 -mx-4 border-b border-line bg-paper/95 px-4 py-3 backdrop-blur md:-mx-8 md:px-8">
+        <div className="flex items-center gap-3">
+          <Link to="/deals" className="inline-flex h-10 shrink-0 items-center gap-2 text-sm font-medium text-ink">
+            <ArrowLeft className="size-4" aria-hidden="true" />
+            Deal Desk
+          </Link>
+          <div className="min-w-0 flex-1">
+            {title ? <p className="truncate text-sm font-semibold text-ink">{title}</p> : null}
+            <p className="truncate text-xs text-muted">
+              {meta.short} · {packet.status === "submitted" ? "Submitted" : "Draft"}
+              {files.length ? ` · ${files.length} file${files.length === 1 ? "" : "s"}` : ""}
+            </p>
           </div>
-          <nav className="mt-3 flex gap-2 overflow-x-auto" aria-label="Voucher sections">
-            {sections.map((item) => {
-              const needs = missing.some((issue) => issue.section === item.id);
-              const selected = item.id === active;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  aria-current={selected ? "page" : undefined}
-                  onClick={() => {
-                    setSection(item.id);
-                    document.getElementById("voucher-form")?.scrollIntoView({ block: "start" });
-                  }}
-                  className={`h-11 shrink-0 rounded-md border px-3 text-sm font-medium ${
-                    selected ? "border-ink bg-ink text-card" : "border-line bg-card text-ink"
-                  }`}
-                >
-                  {item.label}
-                  {needs ? <span className="ml-2 inline-block size-2 rounded-full bg-red align-middle" /> : null}
-                </button>
-              );
-            })}
-          </nav>
         </div>
+        <nav className="mt-3 flex gap-2 overflow-x-auto" aria-label="Voucher sections">
+          {sections.map((item) => {
+            const needs = missing.some((issue) => issue.section === item.id);
+            const selected = item.id === active;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                aria-current={selected ? "page" : undefined}
+                onClick={() => {
+                  setSection(item.id);
+                  document.getElementById("voucher-form")?.scrollIntoView({ block: "start" });
+                }}
+                className={`h-10 shrink-0 rounded-lg px-3 text-sm font-medium ${
+                  selected ? "bg-crimson text-white" : "bg-surface text-ink shadow-card"
+                }`}
+              >
+                {item.label}
+                {needs ? (
+                  <span className={`ml-2 inline-block size-2 rounded-full align-middle ${selected ? "bg-white" : "bg-crimson"}`} />
+                ) : null}
+              </button>
+            );
+          })}
+        </nav>
       </header>
 
-      <main id="voucher-form" className="mx-auto max-w-3xl scroll-mt-36 px-4 py-5 sm:px-6">
-        <div className="mb-4 flex justify-end">
-          <UserButton />
-        </div>
-        <p className="text-xs font-semibold uppercase tracking-widest text-red">{meta.title}</p>
-        {title ? <h1 className="mt-1 font-serif text-4xl">{title}</h1> : null}
+      <main id="voucher-form" className="mx-auto max-w-3xl scroll-mt-36 py-6">
+        <p className="text-sm font-medium text-crimson">{meta.title}</p>
+        {title ? <h1 className="mt-2 text-3xl font-semibold tracking-tight">{title}</h1> : null}
         {viewOnly ? (
           <p className="mt-2 text-sm text-ink-soft">Submitted by {agentName}. Staff can read this voucher and its files. The agent still owns the draft.</p>
         ) : null}
