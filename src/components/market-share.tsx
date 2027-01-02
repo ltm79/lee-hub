@@ -9,6 +9,7 @@ import {
   collapseShare,
   firmColor,
   isLee,
+  isOther,
   otherBreakdown,
   scopeDeals,
   scopeShare,
@@ -112,11 +113,12 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
   const collapsed = collapseShare(period.rows);
   const hasOther = collapsed.some((row) => /^other$/i.test(row.firm));
   const board = standings(hideOther ? collapsed.filter((row) => !/^other$/i.test(row.firm)) : collapsed);
-  const ordered = [...board].sort((a, b) =>
+  const ranked = [...board].sort((a, b) =>
     sortBy === "deals"
       ? b.deals - a.deals || b.squareFeet - a.squareFeet || a.firm.localeCompare(b.firm)
       : b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm),
   );
+  const ordered = [...ranked.filter((row) => !isOther(row.firm)), ...ranked.filter((row) => isOther(row.firm))];
   const periodDeals = scopeDeals(deals, chosenMarkets, chosenYears, chosenQuarters);
   const otherHouses = [...otherBreakdown(periodDeals)].sort((a, b) =>
     sortBy === "deals" ? b.deals - a.deals || b.squareFeet - a.squareFeet || a.firm.localeCompare(b.firm) : b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm),
@@ -332,7 +334,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-4 py-4">
             <p className="max-w-xl text-sm font-semibold text-deep">
               {lee
-                ? `Lee & Associates: ${ordinal(lee.rankDeals)} in deals completed (${lee.deals.toLocaleString()}) | ${ordinal(lee.rankSf)} in square feet (${pct(lee.share)})`
+                ? `Lee & Associates: ${ordinal(lee.rankDeals)} in deals completed (${lee.deals.toLocaleString()}) | ${ordinal(lee.rankSf)} in square feet (${pct(lee.share)}) among named houses`
                 : "Lee & Associates is not on this report."}
             </p>
             <p className="text-sm font-semibold text-ink">{periodName} Market Share Report</p>
@@ -342,15 +344,22 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
               {ordered.map((row, index) => {
                 const width = sortBy === "deals" ? (totalDeals > 0 ? (row.deals / totalDeals) * 100 : 0) : row.share;
                 return (
-                  <div key={row.id} className="grid grid-cols-[7.5rem_1fr_3.25rem] items-center gap-2">
-                    {isAdmin || /^other$/i.test(row.firm) ? (
+                  <div key={row.id} className="grid grid-cols-[8.5rem_1fr_3.25rem] items-center gap-2">
+                    {isAdmin || isOther(row.firm) ? (
                       <button
                         type="button"
                         aria-expanded={openFirm === row.firm}
                         onClick={() => setOpenFirm((current) => (current === row.firm ? "" : row.firm))}
-                        className={`truncate text-left text-xs font-medium underline-offset-2 hover:underline ${isLee(row.firm) ? "text-deep" : "text-ink-soft"}`}
+                        className={`text-left text-xs font-medium underline-offset-2 hover:underline ${isLee(row.firm) ? "text-deep" : "text-ink-soft"}`}
                       >
-                        {row.firm}
+                        {isOther(row.firm) ? (
+                          <span className="block leading-tight">
+                            Other
+                            <span className="block font-normal text-[10px] text-muted">smaller houses combined</span>
+                          </span>
+                        ) : (
+                          <span className="block truncate">{row.firm}</span>
+                        )}
                       </button>
                     ) : (
                       <p className={`truncate text-xs font-medium ${isLee(row.firm) ? "text-deep" : "text-ink-soft"}`}>{row.firm}</p>
@@ -381,16 +390,23 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
                 <tbody>
                   {ordered.map((row) => (
                     <tr key={row.id} className={isLee(row.firm) ? "border-t border-line bg-blush" : "border-t border-line"}>
-                      <td className="px-3 py-2 tabular-nums">{sortBy === "deals" ? row.rankDeals : row.rankSf}</td>
+                      <td className="px-3 py-2 tabular-nums">{(sortBy === "deals" ? row.rankDeals : row.rankSf) || "—"}</td>
                       <td className={`px-3 py-2 font-medium ${isLee(row.firm) ? "text-deep" : "text-ink"}`}>
-                        {isAdmin || /^other$/i.test(row.firm) ? (
+                        {isAdmin || isOther(row.firm) ? (
                           <button
                             type="button"
                             aria-expanded={openFirm === row.firm}
                             onClick={() => setOpenFirm((current) => (current === row.firm ? "" : row.firm))}
                             className="text-left underline-offset-2 hover:underline"
                           >
-                            {row.firm}
+                            {isOther(row.firm) ? (
+                              <span className="block leading-tight">
+                                Other
+                                <span className="block text-[11px] font-normal text-muted">smaller houses combined</span>
+                              </span>
+                            ) : (
+                              row.firm
+                            )}
                           </button>
                         ) : (
                           row.firm
@@ -473,7 +489,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           <p className="border-t border-line px-4 py-3 text-xs leading-5 text-muted">
             {fromLeePro ? "Source: LeePro Analytics. " : ""}
             {sf(totalSf)} SF across {totalDeals.toLocaleString()} deals. {sortBy === "deals" ? "Ranked by deals." : "Ranked by square feet."}
-            {hideOther ? " Other is hidden, so the shares are retabulated without it." : " Named houses are the majors. Every other house is included in Other. Click Other to see who is in it."}
+            {hideOther ? " Other is hidden, so the shares are retabulated without it." : " Ranks are among the named houses. Other is the smaller houses combined and is not ranked. Its square feet and share stay in the total. Click Other to see who is in it."}
             {" "}If the same house is on both sides, it counts as one deal and the square feet are added once. Different houses each get the deal and the square feet.
           </p>
         </section>
@@ -704,7 +720,7 @@ async function downloadSharePdf({
   page.drawText("LEE & ASSOCIATES", { x: pageW - 28 - bold.widthOfTextAtSize("LEE & ASSOCIATES", 9), y: pageH - 36, size: 9, font: bold, color: crimson });
   const lee = board.find((row) => isLee(row.firm));
   let callout = lee
-    ? `Lee & Associates: #${lee.rankDeals} in deals completed (${lee.deals.toLocaleString()}) | #${lee.rankSf} in square feet (${pct(lee.share)})`
+    ? `Lee & Associates: #${lee.rankDeals} in deals (${lee.deals.toLocaleString()}) | #${lee.rankSf} in square feet (${pct(lee.share)}) among named houses`
     : "Lee & Associates is not on this report.";
   while (callout.length > 24 && bold.widthOfTextAtSize(callout, 10) > pageW - 56) callout = callout.slice(0, -1);
   page.drawText(callout, { x: 28, y: pageH - headerH - 22, size: 10, font: bold, color: crimson });
@@ -721,7 +737,7 @@ async function downloadSharePdf({
   board.slice(0, 18).forEach((row, index) => {
     y -= 22;
     if (isLee(row.firm)) page.drawRectangle({ x: 24, y: y - 6, width: pageW - 48, height: 20, color: blush });
-    const values = [String(row.rankSf), row.firm, sf(row.squareFeet), pct(row.share), row.deals.toLocaleString()];
+    const values = [row.rankSf ? String(row.rankSf) : "—", isOther(row.firm) ? "Other (combined)" : row.firm, sf(row.squareFeet), pct(row.share), row.deals.toLocaleString()];
     let cell = 28;
     values.forEach((value, cellIndex) => {
       const face = cellIndex === 1 || isLee(row.firm) ? bold : font;
@@ -735,7 +751,7 @@ async function downloadSharePdf({
     const blue = Number.parseInt(color.slice(5, 7), 16) / 255;
     page.drawRectangle({ x: barX, y: y - 2, width: Math.max(2, ((widths[5] ?? 150) - 8) * (row.share / 100)), height: 8, color: rgb(red, green, blue) });
   });
-  const note = `${fromLeePro ? "Source: LeePro Analytics. " : ""}${sf(totalSf)} SF across ${totalDeals.toLocaleString()} deals.${rolled ? " Year is the sum of quarters on file." : ""} Ranked by square feet. The same house on both sides counts once.`;
+  const note = `${fromLeePro ? "Source: LeePro Analytics. " : ""}${sf(totalSf)} SF across ${totalDeals.toLocaleString()} deals.${rolled ? " Year is the sum of quarters on file." : ""} Ranks are among named houses. Other is the smaller houses combined.`;
   page.drawText(note.slice(0, 170), { x: 28, y: 22, size: 8, font, color: muted });
   const bytes = await doc.save();
   const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
