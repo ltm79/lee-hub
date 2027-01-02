@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { FileDown } from "lucide-react";
-import { gridFromPdfItems, readCompSummary, readDealGrid, type PdfTextItem } from "@/lib/market.share.deals";
+import { gridFromPdfItems, readCompSummary, readDealGrid, tabulateDeals, type PdfTextItem } from "@/lib/market.share.deals";
 import { listShare, replaceShareMany } from "@/lib/market.share.functions";
 import { SHARE_MARKETS } from "@/lib/market.places";
 import {
   canonicalHouse,
   collapsePaste,
   collapseShare,
+  dealQuarter,
   firmColor,
   isLee,
   otherBreakdown,
@@ -32,6 +33,7 @@ function ordinal(rank: number) {
 }
 
 type DraftHouse = { key: string; firm: string; squareFeet: string; deals: string };
+type DraftSlot = { year: number; quarter: number; rows: DraftHouse[]; deals: ShareDeal[] };
 
 function draftFrom(rows: SharePaste[]): DraftHouse[] {
   return rows.map((row) => ({
@@ -55,6 +57,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
   const [quartersOn, setQuartersOn] = useState<number[]>([]);
   const [seeded, setSeeded] = useState(false);
   const [draft, setDraft] = useState<DraftHouse[] | null>(null);
+  const [slots, setSlots] = useState<DraftSlot[] | null>(null);
   const [saving, setSaving] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [notice, setNotice] = useState("");
@@ -131,59 +134,75 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
   const yearName = chosenYears.length ? chosenYears.join(", ") : "No year";
   const quarterName = chosenQuarters.length ? chosenQuarters.map((quarter) => `Q${quarter}`).join(", ") : "Full year";
   const periodName = `${marketName} · ${yearName} · ${quarterName}`;
-  const slotCount = chosenMarkets.length * chosenYears.length * Math.max(chosenQuarters.length, 1);
   const fromLeePro = board.length > 0 && board.every((row) => row.source === "leepro");
 
   function clearDraft() {
     setDraft(null);
+    setSlots(null);
     setNotice("");
   }
 
-  async function savePeriod() {
+  function housesFrom(rows: DraftHouse[]) {
     const incoming: { firm: string; squareFeet: number; deals: number }[] = [];
-    for (const row of draft ?? []) {
+    for (const row of rows) {
       const firm = row.firm.trim();
       if (!firm && !row.squareFeet.trim() && !row.deals.trim()) continue;
-      if (!firm || !row.squareFeet.trim() || !row.deals.trim()) {
-        setNotice("Each house needs a name, square feet, and a whole number of deals.");
-        return;
-      }
+      if (!firm || !row.squareFeet.trim() || !row.deals.trim()) return { ok: false as const, error: "Each house needs a name, square feet, and a whole number of deals." };
       incoming.push({ firm, squareFeet: Number(row.squareFeet.replace(/[$,\s]/g, "")), deals: Number(row.deals.trim()) });
     }
-    if (!incoming.length) {
-      setNotice("Add at least one house.");
-      return;
-    }
+    if (!incoming.length) return { ok: false as const, error: "Add at least one house." };
     if (incoming.some((row) => !Number.isFinite(row.squareFeet) || row.squareFeet < 0 || !Number.isInteger(row.deals) || row.deals < 0)) {
-      setNotice("Each house needs square feet and a whole number of deals.");
-      return;
+      return { ok: false as const, error: "Each house needs square feet and a whole number of deals." };
     }
     const seen = new Set<string>();
     for (const row of incoming) {
       const key = row.firm.toLowerCase();
-      if (seen.has(key)) {
-        setNotice(`${row.firm} is listed twice. Combine them onto one line.`);
-        return;
-      }
+      if (seen.has(key)) return { ok: false as const, error: `${row.firm} is listed twice. Combine them onto one line.` };
       seen.add(key);
+    }
+    return { ok: true as const, rows: incoming };
+  }
+
+  async function savePeriod() {
+    if (!chosenMarkets.length) {
+      setNotice("Pick at least one market.");
+      return;
     }
     setSaving(true);
     setNotice("");
-    const result = await replaceShareMany({
-      data: {
-        markets: chosenMarkets,
-        years: chosenYears,
-        quarters: chosenQuarters,
-        rows: incoming,
-        ...(fileDeals ? { deals: fileDeals } : {}),
-      },
-    }).catch(() => ({ ok: false as const, error: "Market share could not be saved." }));
+    const result = slots?.length
+      ? await (async () => {
+          const payload: { year: number; quarter: number; rows: { firm: string; squareFeet: number; deals: number }[]; deals: ShareDeal[] }[] = [];
+          for (const slot of slots) {
+            const houses = housesFrom(slot.rows);
+            if (!houses.ok) return { ok: false as const, error: `Q${slot.quarter} ${slot.year}: ${houses.error}` };
+            payload.push({ year: slot.year, quarter: slot.quarter, rows: houses.rows, deals: slot.deals });
+          }
+          return replaceShareMany({ data: { markets: chosenMarkets, slots: payload } }).catch(() => ({ ok: false as const, error: "Market share could not be saved." }));
+        })()
+      : await (async () => {
+          if (chosenYears.length !== 1 || chosenQuarters.length > 1) {
+            return { ok: false as const, error: "Pick one year and one quarter. Leave quarters off only for a full-year Excel total. A comp PDF is split by each deal's sign date or sold date." };
+          }
+          const houses = housesFrom(draft ?? []);
+          if (!houses.ok) return houses;
+          return replaceShareMany({
+            data: {
+              markets: chosenMarkets,
+              years: chosenYears,
+              quarters: chosenQuarters,
+              rows: houses.rows,
+              ...(fileDeals ? { deals: fileDeals } : {}),
+            },
+          }).catch(() => ({ ok: false as const, error: "Market share could not be saved." }));
+        })();
     setSaving(false);
     if (!result.ok) {
       setNotice(result.error);
       return;
     }
     setDraft(null);
+    setSlots(null);
     setFileDeals(null);
     setNotice(`Saved ${result.saved} houses across ${result.periods} ${result.periods === 1 ? "period" : "periods"}.`);
     reload();
@@ -202,10 +221,32 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       const lines = await linesFromPdf(file);
       const summary = readCompSummary(lines);
       if (summary.ok) {
-        const rolled = collapsePaste(summary.result.rows);
-        setDraft(draftFrom(rolled));
-        setFileDeals(summary.result.deals);
-        setNotice(`Tabulated ${summary.result.deals.length.toLocaleString()} comps into ${rolled.length} lines, including Other. The same house on both sides counts once.${summary.result.skipped ? ` ${summary.result.skipped} comps had no brokerage after the dash.` : ""} Change any total, then save.`);
+        const groups = new Map<string, ShareDeal[]>();
+        let undated = 0;
+        for (const deal of summary.result.deals) {
+          const period = dealQuarter(deal.closedOn);
+          if (!period) {
+            undated += 1;
+            continue;
+          }
+          const key = `${period.year}-${period.quarter}`;
+          groups.set(key, [...(groups.get(key) ?? []), deal]);
+        }
+        const next = [...groups.entries()]
+          .map(([key, deals]) => {
+            const [year, quarter] = key.split("-").map(Number);
+            return { year: year ?? 0, quarter: quarter ?? 0, deals, rows: draftFrom(collapsePaste(tabulateDeals(deals))) };
+          })
+          .sort((a, b) => a.year - b.year || a.quarter - b.quarter);
+        if (!next.length) {
+          setNotice("No comps had a sign date or sold date, so they could not be placed in a quarter.");
+          return;
+        }
+        setSlots(next);
+        setDraft(null);
+        setFileDeals(null);
+        const label = next.map((slot) => `Q${slot.quarter} ${slot.year} (${slot.deals.length})`).join(", ");
+        setNotice(`Split ${summary.result.deals.length - undated} comps by sign date or sold date into ${label}.${undated ? ` ${undated} had no date and were left out.` : ""} Each quarter is saved on its own for the markets turned on.`);
         return;
       }
       grid = await gridFromPdf(file);
@@ -225,6 +266,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
       return;
     }
     const rolled = collapsePaste(parsed.result.rows);
+    setSlots(null);
     setDraft(draftFrom(rolled));
     setFileDeals(null);
     const kind = parsed.result.mode === "sides" ? `${parsed.result.counted.toLocaleString()} sides` : `${parsed.result.counted.toLocaleString()} house rows`;
@@ -483,9 +525,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
         <section className="mt-4 rounded-xl border border-line bg-surface p-4 shadow-card">
           <h2 className="text-sm font-semibold text-ink">Upload this selection</h2>
           <p className="mt-1 text-sm text-muted">
-            Upload an Excel file or a comp-summary PDF. On the PDF, square feet come from Comp SF, and the brokerage is the name after the dash on Listing Agent or Procuring Agent. It is saved to every market, year, and quarter turned on above
-            {slotCount === 1 ? " (1 period)." : ` (${slotCount} periods).`}
-            {" "}Leave quarters off to store one full-year total. Major houses stay on their own line, and everyone else is totaled as Other. Change the totals before they are saved. Saving replaces what is already stored for those periods.
+            Upload an Excel file or a comp-summary PDF for the markets turned on. A PDF is split by each deal's sign date or sold date, so one file can cover more than one quarter. An Excel total needs one year and one quarter, or no quarter for a full year. Major houses stay on their own line, and everyone else is totaled as Other. Change the totals before they are saved. Saving replaces what is already stored for those periods.
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <input
@@ -501,18 +541,44 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
             />
             <button
               type="button"
-              onClick={() =>
+              onClick={() => {
+                setSlots(null);
                 setDraft(
                   draftFrom(
                     board.map((row) => ({ firm: row.firm, squareFeet: row.squareFeet, deals: row.deals })),
                   ),
-                )
-              }
+                );
+              }}
               className="h-10 rounded-lg border border-line bg-paper px-4 text-sm font-medium text-ink"
             >
               Edit saved totals
             </button>
           </div>
+          {slots?.map((slot) => (
+            <div key={`${slot.year}-${slot.quarter}`} className="mt-4">
+              <h3 className="text-sm font-semibold text-ink">Q{slot.quarter} {slot.year}</h3>
+              <p className="mt-1 text-xs text-muted">{slot.deals.length.toLocaleString()} comps from the sign date or sold date.</p>
+              <DraftTable
+                rows={slot.rows}
+                onChange={(rows) => setSlots((current) => current?.map((item) => item.year === slot.year && item.quarter === slot.quarter ? { ...item, rows } : item) ?? null)}
+              />
+            </div>
+          ))}
+          {slots?.length ? (
+            <div className="mt-3 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                disabled={saving}
+                onClick={() => void savePeriod()}
+                className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50"
+              >
+                {saving ? "Saving…" : `Save ${slots.map((slot) => `Q${slot.quarter} ${slot.year}`).join(", ")}`}
+              </button>
+              <button type="button" onClick={clearDraft} className="h-10 px-2 text-sm text-muted hover:text-ink">
+                Cancel
+              </button>
+            </div>
+          ) : null}
           {draft ? (
             <div className="mt-4 overflow-x-auto">
               <table className="w-full min-w-[32rem] text-left text-sm">
@@ -576,7 +642,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
                   onClick={() => void savePeriod()}
                   className="h-10 rounded-lg bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50"
                 >
-                  {saving ? "Saving…" : slotCount === 1 ? "Save this period" : `Save ${slotCount} periods`}
+                  {saving ? "Saving…" : "Save this period"}
                 </button>
                 <button type="button" onClick={clearDraft} className="h-10 px-2 text-sm text-muted hover:text-ink">
                   Cancel
@@ -587,6 +653,56 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           {notice ? <p className="mt-3 text-sm text-ink-soft">{notice}</p> : null}
         </section>
       ) : notice ? <p className="mt-3 text-sm text-ink-soft">{notice}</p> : null}
+    </div>
+  );
+}
+
+function DraftTable({ rows, onChange }: { rows: DraftHouse[]; onChange: (rows: DraftHouse[]) => void }) {
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full min-w-[32rem] text-left text-sm">
+        <thead className="text-[11px] uppercase tracking-wide text-muted">
+          <tr>
+            {["Brokerage house", "Square feet", "Deals", ""].map((label) => (
+              <th key={label || "remove"} className="px-2 py-2 font-medium">{label}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row) => (
+            <tr key={row.key} className="border-t border-line">
+              <td className="px-2 py-2">
+                <input
+                  value={row.firm}
+                  onChange={(event) => onChange(rows.map((item) => item.key === row.key ? { ...item, firm: event.target.value } : item))}
+                  className="h-10 w-full rounded-lg border border-line bg-paper px-3 text-sm text-ink outline-none focus:border-deep"
+                />
+              </td>
+              <td className="px-2 py-2">
+                <input
+                  value={row.squareFeet}
+                  inputMode="numeric"
+                  onChange={(event) => onChange(rows.map((item) => item.key === row.key ? { ...item, squareFeet: event.target.value } : item))}
+                  className="h-10 w-full rounded-lg border border-line bg-paper px-3 text-sm tabular-nums text-ink outline-none focus:border-deep"
+                />
+              </td>
+              <td className="px-2 py-2">
+                <input
+                  value={row.deals}
+                  inputMode="numeric"
+                  onChange={(event) => onChange(rows.map((item) => item.key === row.key ? { ...item, deals: event.target.value } : item))}
+                  className="h-10 w-28 rounded-lg border border-line bg-paper px-3 text-sm tabular-nums text-ink outline-none focus:border-deep"
+                />
+              </td>
+              <td className="px-2 py-2">
+                <button type="button" onClick={() => onChange(rows.filter((item) => item.key !== row.key))} className="text-sm text-muted hover:text-deep">
+                  Remove
+                </button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

@@ -213,6 +213,16 @@ function housesOnLine(line: string) {
   return houses;
 }
 
+function closedOn(line: string) {
+  const match = /(?:sign|sold)\s+date:\s*(\d{1,2})\/(\d{1,2})\/(\d{4})/i.exec(line);
+  if (!match) return "";
+  const month = Number(match[1]);
+  const day = Number(match[2]);
+  const year = Number(match[3]);
+  if (month < 1 || month > 12 || day < 1 || day > 31 || year < 1990 || year > 2100) return "";
+  return `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
 function compSquareFeet(line: string) {
   const match = /comp\s*sf:\s*([\d,]+)/i.exec(line);
   if (!match) return null;
@@ -240,6 +250,8 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
   let listing = "";
   let procuring = "";
   let address = "";
+  let signed = "";
+  let sold = "";
   let counted = 0;
   let skipped = 0;
   function take(line: string) {
@@ -262,6 +274,9 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
     if (street) address = street;
     const city = cityLine(line);
     if (city && address && !address.includes(",")) address = `${address}, ${city}`;
+    const dated = closedOn(line);
+    if (dated && /sign\s+date/i.test(line)) signed = dated;
+    if (dated && /sold\s+date/i.test(line)) sold = dated;
     if (/listing\s+agent/i.test(line)) {
       expect = "listing";
       listing = "";
@@ -281,10 +296,13 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
     const savedListing = listing;
     const savedProcuring = procuring;
     const dealAddress = address;
+    const dealClosed = signed || sold;
     listing = "";
     procuring = "";
     expect = "";
     address = "";
+    signed = "";
+    sold = "";
     if (!sides.length) {
       skipped += 1;
       continue;
@@ -294,6 +312,7 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
       squareFeet,
       listingFirm: savedListing,
       procuringFirm: savedProcuring,
+      closedOn: dealClosed,
     });
     const credited = creditHouses(grouped, [savedListing, savedProcuring], squareFeet);
     counted += credited;
@@ -301,6 +320,12 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
   const rows = [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
   if (!rows.length) return { ok: false, error: "No comps had a Comp SF and an agent with a brokerage after the dash." };
   return { ok: true, result: { mode: "sides", rows, counted, skipped, deals } };
+}
+
+export function tabulateDeals(deals: ShareDeal[]): SharePaste[] {
+  const grouped = new Map<string, SharePaste>();
+  for (const deal of deals) creditHouses(grouped, [deal.listingFirm, deal.procuringFirm], deal.squareFeet);
+  return [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
 }
 
 function creditHouses(grouped: Map<string, SharePaste>, firms: string[], squareFeet: number) {

@@ -22,6 +22,7 @@ export type ShareDeal = {
   squareFeet: number;
   listingFirm: string;
   procuringFirm: string;
+  closedOn?: string;
 };
 
 export type ShareDealRow = ShareDeal & {
@@ -185,6 +186,15 @@ export function scopeDeals(deals: ShareDealRow[], markets: string[], years: numb
     }
   }
   return picked;
+}
+
+export function dealQuarter(closedOn: string | undefined): { year: number; quarter: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(closedOn ?? "");
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (year < 1990 || year > 2100 || month < 1 || month > 12) return null;
+  return { year, quarter: Math.floor((month - 1) / 3) + 1 };
 }
 
 export function canonicalHouse(firm: string) {
