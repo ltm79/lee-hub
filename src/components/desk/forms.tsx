@@ -167,7 +167,7 @@ function FundsBlock({ answers, set }: { answers: Answers; set: SetAnswer }) {
           inputMode="decimal"
           format="money"
         />
-        <div className="grid gap-4 rounded-md border border-line bg-paper p-3 sm:col-span-2 sm:grid-cols-2">
+        <div className="grid gap-4 rounded-xl bg-paper p-4 sm:col-span-2 sm:grid-cols-2">
           <Field
             name="balance"
             label="Outstanding Balance"
@@ -197,12 +197,12 @@ function SplitsBlock({ answers, set }: { answers: Answers; set: SetAnswer }) {
   return (
     <div className="grid gap-4">
       {Number.isFinite(percent) ? (
-        <p className={`text-sm ${Math.abs(percent - 100) > 0.2 ? "text-red-deep" : "text-ink-soft"}`}>
+        <p className={`text-sm ${Math.abs(percent - 100) > 0.2 ? "text-deep" : "text-ink-soft"}`}>
           Internal splits add up to {percent}% of Gross to Lee.
         </p>
       ) : null}
       {check.any ? (
-        <p className={`text-sm ${check.over ? "text-red-deep" : "text-ink-soft"}`}>
+        <p className={`text-sm ${check.over ? "text-deep" : "text-ink-soft"}`}>
           Internal gross plus external commission is {dollars(check.total)}
           {Number.isFinite(check.received) ? ` of ${dollars(check.received)} Amount Received.` : ". Enter Amount Received to check the total."}
           {check.over ? " That is over Amount Received." : ""}
@@ -215,13 +215,13 @@ function SplitsBlock({ answers, set }: { answers: Answers; set: SetAnswer }) {
           const grossText = Number.isFinite(share) ? dollars(share) : "—";
           const netText = Number.isFinite(share) ? dollars(share / 2) : "—";
           return (
-            <div key={n} className="rounded-md border border-line bg-paper p-3">
+            <div key={n} className="rounded-xl bg-paper p-4">
               <div className="mb-3 flex items-center justify-between gap-3">
                 <p className="text-xs font-semibold uppercase tracking-widest text-muted">Agent {n}</p>
                 {n > 1 ? (
                   <button
                     type="button"
-                    className="text-sm font-medium text-red"
+                    className="text-sm font-medium text-crimson"
                     onClick={() => {
                       dropRow(answers, set, "split", SPLIT_FIELDS, n, shown);
                       setOpened(shown - 1);
@@ -302,13 +302,13 @@ function ExternalBlock({ answers, set }: { answers: Answers; set: SetAnswer }) {
       {Array.from({ length: shown }, (_, index) => {
         const n = index + 1;
         return (
-          <div key={n} className="rounded-md border border-line p-3">
+          <div key={n} className="rounded-xl bg-surface p-4 shadow-card">
             <div className="mb-2 flex items-center justify-between gap-3">
               <p className="text-xs font-semibold uppercase tracking-widest text-muted">External entity {n}</p>
               {n > 1 ? (
                 <button
                   type="button"
-                  className="text-sm font-medium text-red"
+                  className="text-sm font-medium text-crimson"
                   onClick={() => {
                     dropRow(answers, set, "ext", OUTSIDE_FIELDS, n, shown);
                     setOpened(shown - 1);
@@ -430,10 +430,10 @@ function PersonPick({
             choose(matches[0]);
           }
         }}
-        className="mt-1 h-11 w-full rounded-md border border-line bg-card px-3 text-sm text-ink placeholder:text-muted focus-visible:border-red focus-visible:outline-none"
+        className="mt-1 h-11 w-full rounded-lg border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted focus-visible:border-crimson focus-visible:outline-none"
       />
       {open && matches.length > 0 && !exactOnly ? (
-        <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-md border border-line bg-card shadow-sm">
+        <ul className="absolute z-20 mt-1 max-h-56 w-full overflow-auto rounded-lg border border-line bg-surface shadow-sm">
           {matches.map((person) => (
             <li key={person.userId}>
               <button
@@ -559,7 +559,7 @@ function SignBlock({
         <input
           value={read(answers, "agentSign")}
           onChange={(event) => set("agentSign", event.target.value)}
-          className="mt-1 h-16 w-full rounded-md border border-line bg-card px-3 text-3xl text-ink focus-visible:border-red focus-visible:outline-none"
+          className="mt-1 h-16 w-full rounded-lg border border-line bg-surface px-3 text-3xl text-ink focus-visible:border-crimson focus-visible:outline-none"
           style={{ fontFamily: '"Great Vibes", cursive' }}
         />
       </label>
@@ -585,7 +585,7 @@ function RentSchedule({ answers, set }: { answers: Answers; set: SetAnswer }) {
         const n = index + 1;
         const row = math.rows[index];
         return (
-          <div key={n} className="rounded-md border border-line p-3">
+          <div key={n} className="rounded-xl bg-surface p-4 shadow-card">
             <p className="mb-2 text-xs font-semibold uppercase tracking-widest text-muted">Period {n}</p>
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
               <Field name={`row${n}From`} label="Mos from" value={read(answers, `row${n}From`)} onChange={(value) => set(`row${n}From`, value)} inputMode="decimal" />
@@ -927,7 +927,7 @@ function RateKind({
           name={name}
           value={selected}
           onChange={(event) => onKind(event.target.value)}
-          className="mt-1 h-11 w-full rounded-md border border-line bg-card px-2 text-sm text-ink focus-visible:border-red focus-visible:outline-none"
+          className="mt-1 h-11 w-full rounded-lg border border-line bg-surface px-2 text-sm text-ink focus-visible:border-crimson focus-visible:outline-none"
         >
           <option value="">Select</option>
           <option value="GRS">GRS</option>
@@ -975,7 +975,7 @@ function Party({
   const nameKey = prefix;
   const contactKey = `${prefix}Contact`;
   return (
-    <div className="grid gap-3 rounded-md border border-line p-3">
+    <div className="grid gap-3 rounded-xl bg-surface p-4 shadow-card">
       <h3 className="text-base font-semibold">{title}</h3>
       <Field name={nameKey} label="Name" value={read(answers, nameKey)} onChange={(value) => set(nameKey, value)} />
       <Field name={contactKey} label="Contact" value={read(answers, contactKey)} onChange={(value) => set(contactKey, value)} />

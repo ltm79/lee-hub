@@ -33,8 +33,8 @@ export function Field({
   const id = `f-${name}`;
   const empty = required && !value.trim();
   const shown = format === "money" && value.trim() && !value.trim().startsWith("$") ? `$${value.trim()}` : value;
-  const shared = `mt-1 w-full rounded-md border bg-card px-3 text-sm text-ink placeholder:text-muted focus-visible:border-red focus-visible:outline-none ${
-    empty ? "border-red bg-red-soft" : "border-line"
+  const shared = `mt-1 w-full rounded-lg border bg-surface px-3 text-sm text-ink shadow-card placeholder:text-muted focus-visible:border-crimson focus-visible:outline-none ${
+    empty ? "border-crimson bg-blush" : "border-line"
   }`;
   function change(next: string) {
     if (format === "money") {
@@ -56,7 +56,7 @@ export function Field({
     <label htmlFor={id} className={`block ${className}`}>
       <span className="text-sm text-ink-soft">
         {label}
-        {required ? <span className="ml-1.5 font-semibold text-red">Required</span> : null}
+        {required ? <span className="ml-1.5 font-semibold text-crimson">Required</span> : null}
       </span>
       {multiline ? (
         <textarea
@@ -133,7 +133,7 @@ export function DateField({
     <div className={className}>
       <label htmlFor={id} className="text-sm text-ink-soft">
         {label}
-        {required ? <span className="ml-1.5 font-semibold text-red">Required</span> : null}
+        {required ? <span className="ml-1.5 font-semibold text-crimson">Required</span> : null}
       </label>
       <div className="mt-1 flex gap-2">
         <input
@@ -144,11 +144,11 @@ export function DateField({
           autoComplete="off"
           onChange={(event) => onChange(event.target.value)}
           onBlur={() => onChange(normalizeDate(value))}
-          className={`h-11 min-w-0 flex-1 rounded-md border bg-card px-3 text-sm text-ink placeholder:text-muted focus-visible:border-red focus-visible:outline-none ${
-            empty ? "border-red bg-red-soft" : "border-line"
+          className={`h-11 min-w-0 flex-1 rounded-lg border bg-surface px-3 text-sm text-ink shadow-card placeholder:text-muted focus-visible:border-crimson focus-visible:outline-none ${
+            empty ? "border-crimson bg-blush" : "border-line"
           }`}
         />
-        <label className="relative grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-md border border-line bg-card text-ink">
+        <label className="relative grid h-11 w-11 shrink-0 cursor-pointer place-items-center rounded-lg border border-line bg-surface text-ink shadow-card">
           <Calendar className="size-4" aria-hidden="true" />
           <input
             type="date"
@@ -181,7 +181,7 @@ export function Choice({
     <fieldset>
       <legend className="text-sm text-ink-soft">
         {label}
-        {required ? <span className="ml-1.5 font-semibold text-red">Required</span> : null}
+        {required ? <span className="ml-1.5 font-semibold text-crimson">Required</span> : null}
       </legend>
       <div className="mt-2 flex flex-wrap gap-2">
         {options.map((option) => {
@@ -192,12 +192,12 @@ export function Choice({
               type="button"
               aria-pressed={selected}
               onClick={() => onChange(selected ? "" : option.value)}
-              className={`h-11 rounded-md border px-3 text-sm font-medium ${
+              className={`h-11 rounded-lg px-3 text-sm font-medium ${
                 selected
-                  ? "border-red bg-red-soft text-red-deep"
+                  ? "bg-crimson text-white"
                   : empty
-                    ? "border-red bg-red-soft text-ink hover:border-line-strong"
-                    : "border-line bg-card text-ink hover:border-line-strong"
+                    ? "border border-crimson bg-blush text-ink"
+                    : "bg-surface text-ink shadow-card"
               }`}
             >
               {option.label}
@@ -225,15 +225,15 @@ export function Checks({
         return (
           <li key={item.key}>
             <label
-              className={`flex min-h-11 items-start gap-3 rounded-md border px-3 py-2.5 text-sm ${
-                on ? "border-red bg-red-soft" : "border-line bg-card"
+              className={`flex min-h-11 items-start gap-3 rounded-xl px-3 py-2.5 text-sm shadow-card ${
+                on ? "bg-blush" : "bg-surface"
               }`}
             >
               <input
                 type="checkbox"
                 checked={on}
                 onChange={(event) => onChange(item.key, event.target.checked ? "1" : "")}
-                className="mt-0.5 size-4 accent-red"
+                className="mt-0.5 size-4 accent-crimson"
               />
               <span>{item.label}</span>
             </label>

@@ -94,7 +94,7 @@ export function EditorPage({ id }: { id: string }) {
       <main className="mx-auto max-w-3xl px-4 py-16">
         <h1 className="text-3xl font-semibold tracking-tight">This voucher is not on your account</h1>
         <p className="mt-3 text-ink-soft">Drafts follow the agent who signed in, not the browser.</p>
-        <Link to="/deals" className="mt-6 inline-flex h-11 items-center font-semibold text-red">
+        <Link to="/deals" className="mt-6 inline-flex h-11 items-center font-semibold text-crimson">
           Back to Deal Desk
         </Link>
       </main>
@@ -331,15 +331,15 @@ export function EditorPage({ id }: { id: string }) {
                   return (
                     <li key={person.userId}>
                       <label
-                        className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-md border px-3 py-2 ${
-                          on ? "border-ink bg-card" : "border-line bg-card"
+                        className={`flex min-h-11 cursor-pointer items-center gap-3 rounded-xl px-3 py-2 shadow-card ${
+                          on ? "bg-blush" : "bg-surface"
                         }`}
                       >
                         <input
                           type="checkbox"
                           checked={on}
                           onChange={() => toggleStaff(person.userId)}
-                          className="size-4 accent-red"
+                          className="size-4 accent-crimson"
                         />
                         <span className="min-w-0">
                           <span className="block text-sm font-medium text-ink">{person.name}</span>

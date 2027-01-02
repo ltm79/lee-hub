@@ -139,21 +139,21 @@ export function FilesPanel({
       {preview ? (
         <div className="fixed inset-0 z-40 flex flex-col bg-ink/50 p-3 sm:p-6" onClick={closePreview}>
           <div
-            className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-hidden rounded-lg border border-line bg-card"
+            className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col overflow-hidden rounded-2xl bg-surface shadow-lift"
             onClick={(event) => event.stopPropagation()}
           >
             <div className="flex items-center gap-3 border-b border-line px-4 py-3">
               <p className="min-w-0 flex-1 truncate text-sm font-semibold">{preview.file.name}</p>
               <button
                 type="button"
-                className="inline-flex h-11 items-center rounded-md border border-line-strong px-3 text-sm font-semibold"
+                className="inline-flex h-11 items-center rounded-lg bg-crimson px-3 text-sm font-semibold text-white"
                 onClick={() => void saveFile(preview.file)}
               >
                 Download
               </button>
               <button
                 type="button"
-                className="inline-flex size-11 items-center justify-center rounded-md border border-line"
+                className="inline-flex size-11 items-center justify-center rounded-lg bg-paper text-ink"
                 aria-label="Close preview"
                 onClick={closePreview}
               >
@@ -205,7 +205,7 @@ function DocRow({
         setOver(false);
         if (event.dataTransfer.files.length) onAttach(event.dataTransfer.files);
       }}
-      className={`rounded-md border px-3 py-2 ${hot ? "border-red bg-red-soft" : "border-line bg-card"}`}
+      className={`rounded-xl px-3 py-2 shadow-card ${hot ? "bg-blush" : "bg-surface"}`}
     >
       <div className="flex items-start gap-3">
         <label className="flex min-h-11 flex-1 items-start gap-3 text-sm">
@@ -213,7 +213,7 @@ function DocRow({
             type="checkbox"
             checked={checked}
             onChange={(event) => onToggle(event.target.checked)}
-            className="mt-1 size-4 accent-red"
+            className="mt-1 size-4 accent-crimson"
           />
           <span>
             {label}
@@ -254,14 +254,14 @@ function OtherDrop({
         setOver(true);
       }}
       onDragLeave={() => setOver(false)}
-      className={`rounded-md border border-dashed px-4 py-5 text-center ${over ? "border-red bg-red-soft" : "border-line-strong bg-paper"}`}
+      className={`rounded-xl border border-dashed px-4 py-5 text-center ${over ? "border-crimson bg-blush" : "border-line bg-paper"}`}
       onDrop={(event) => {
         event.preventDefault();
         setOver(false);
         if (event.dataTransfer.files.length) onAttach(event.dataTransfer.files);
       }}
     >
-      <Paperclip className="mx-auto size-5 text-red" aria-hidden="true" />
+      <Paperclip className="mx-auto size-5 text-crimson" aria-hidden="true" />
       <p className="mt-2 text-sm font-medium">Drop supporting documents here</p>
       <p className="mt-1 text-sm text-muted">PDF, image, Word, Excel, or text. 20 MB each.</p>
       <div className="mt-3">
@@ -280,7 +280,7 @@ function OtherDrop({
 
 function AttachButton({ label, onAttach }: { label: string; onAttach: (list: FileList) => void }) {
   return (
-    <label className="inline-flex h-11 shrink-0 cursor-pointer items-center rounded-md border border-line-strong bg-card px-3 text-sm font-semibold text-ink">
+    <label className="inline-flex h-11 shrink-0 cursor-pointer items-center rounded-lg bg-surface px-3 text-sm font-semibold text-ink shadow-card">
       {label === "Choose files" ? "Choose files" : "Attach"}
       <input
         type="file"
@@ -310,8 +310,8 @@ function FileLine({
   onRemove: (file: Attachment) => void;
 }) {
   return (
-    <li className="flex items-center gap-2 rounded-md border border-line bg-card px-2">
-      <FileText className="size-4 shrink-0 text-red" aria-hidden="true" />
+    <li className="flex items-center gap-2 rounded-lg bg-paper px-2">
+      <FileText className="size-4 shrink-0 text-crimson" aria-hidden="true" />
       <button type="button" className="h-11 min-w-0 flex-1 truncate text-left text-sm" onClick={() => onOpen(file)}>
         {file.name}
       </button>
