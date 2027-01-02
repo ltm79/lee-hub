@@ -200,7 +200,7 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
         const rolled = collapsePaste(summary.result.rows);
         setDraft(draftFrom(rolled));
         setFileDeals(summary.result.deals);
-        setNotice(`Tabulated ${summary.result.counted.toLocaleString()} sides from Comp SF into ${rolled.length} lines, including Other${summary.result.skipped ? `. ${summary.result.skipped} comps had no brokerage after the dash` : ""}. ${summary.result.deals.length.toLocaleString()} deals kept for the list. Change any total, then save.`);
+        setNotice(`Tabulated ${summary.result.deals.length.toLocaleString()} comps into ${rolled.length} lines, including Other. The same house on both sides counts once.${summary.result.skipped ? ` ${summary.result.skipped} comps had no brokerage after the dash.` : ""} Change any total, then save.`);
         return;
       }
       grid = await gridFromPdf(file);
@@ -435,9 +435,9 @@ export function MarketShare({ isAdmin, homeMarket = "" }: { isAdmin: boolean; ho
           ) : null}
           <p className="border-t border-line px-4 py-3 text-xs leading-5 text-muted">
             {fromLeePro ? "Source: LeePro Analytics. " : ""}
-            {sf(totalSf)} SF across {totalDeals.toLocaleString()} sides. {sortBy === "deals" ? "Ranked by deals." : "Ranked by square feet."}
+            {sf(totalSf)} SF across {totalDeals.toLocaleString()} deals. {sortBy === "deals" ? "Ranked by deals." : "Ranked by square feet."}
             {hideOther ? " Other is hidden, so the shares are retabulated without it." : " Named houses are the majors. Every other house is included in Other."}
-            {" "}A deal is one side: a house on both sides counts as two deals, and the square feet are credited on each side.
+            {" "}If the same house is on both sides, it counts as one deal and the square feet are added once. Different houses each get the deal and the square feet.
           </p>
         </section>
       )}
@@ -698,7 +698,7 @@ async function downloadSharePdf({
     const blue = Number.parseInt(color.slice(5, 7), 16) / 255;
     page.drawRectangle({ x: barX, y: y - 2, width: Math.max(2, ((widths[5] ?? 150) - 8) * (row.share / 100)), height: 8, color: rgb(red, green, blue) });
   });
-  const note = `${fromLeePro ? "Source: LeePro Analytics. " : ""}${sf(totalSf)} SF across ${totalDeals.toLocaleString()} sides.${rolled ? " Year is the sum of quarters on file." : ""} Ranked by square feet. A deal is one side. Square feet are credited on each side.`;
+  const note = `${fromLeePro ? "Source: LeePro Analytics. " : ""}${sf(totalSf)} SF across ${totalDeals.toLocaleString()} deals.${rolled ? " Year is the sum of quarters on file." : ""} Ranked by square feet. The same house on both sides counts once.`;
   page.drawText(note.slice(0, 170), { x: 28, y: 22, size: 8, font, color: muted });
   const bytes = await doc.save();
   const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });

@@ -108,15 +108,14 @@ export function readDealGrid(grid: unknown[][]): { ok: true; result: DealRead } 
       counted += 1;
       continue;
     }
-    let sides = 0;
+    const firms: string[] = [];
     for (const column of firmColumns) {
       const firm = displayFirm(String(line[column] ?? ""));
-      if (!firm) continue;
-      addHouse(grouped, firm, squareFeet, 1);
-      sides += 1;
+      if (firm) firms.push(firm);
     }
-    if (!sides) skipped += 1;
-    else counted += sides;
+    const credited = creditHouses(grouped, firms, squareFeet);
+    if (!credited) skipped += 1;
+    else counted += credited;
   }
   const rows = [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
   if (!rows.length) return { ok: false, error: "No deals had both a brokerage and square feet." };
@@ -296,14 +295,26 @@ export function readCompSummary(lines: string[]): { ok: true; result: DealRead }
       listingFirm: savedListing,
       procuringFirm: savedProcuring,
     });
-    for (const firm of sides) {
-      addHouse(grouped, firm, squareFeet, 1);
-      counted += 1;
-    }
+    const credited = creditHouses(grouped, [savedListing, savedProcuring], squareFeet);
+    counted += credited;
   }
   const rows = [...grouped.values()].sort((a, b) => b.squareFeet - a.squareFeet || b.deals - a.deals || a.firm.localeCompare(b.firm));
   if (!rows.length) return { ok: false, error: "No comps had a Comp SF and an agent with a brokerage after the dash." };
   return { ok: true, result: { mode: "sides", rows, counted, skipped, deals } };
+}
+
+function creditHouses(grouped: Map<string, SharePaste>, firms: string[], squareFeet: number) {
+  const seen = new Set<string>();
+  let credited = 0;
+  for (const firm of firms) {
+    if (!firm) continue;
+    const key = firmKey(firm) || firm.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    addHouse(grouped, firm, squareFeet, 1);
+    credited += 1;
+  }
+  return credited;
 }
 
 function addHouse(grouped: Map<string, SharePaste>, firm: string, squareFeet: number, deals: number) {
