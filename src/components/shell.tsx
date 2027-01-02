@@ -112,8 +112,8 @@ function NavList({
             onClick={onNavigate}
             className={
               active
-                ? "flex h-10 items-center gap-3 rounded-md bg-blush px-3 text-sm font-medium text-deep transition duration-150 ease-smooth-out"
-                : "flex h-10 items-center gap-3 rounded-md px-3 text-sm font-medium text-muted transition duration-150 ease-smooth-out hover:bg-paper hover:text-ink"
+                ? "flex h-10 items-center gap-3 rounded-lg bg-crimson px-3 text-sm font-medium text-white transition duration-150 ease-smooth-out"
+                : "flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium text-zinc-300 transition duration-150 ease-smooth-out hover:bg-white/8 hover:text-white"
             }
           >
             <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -123,7 +123,7 @@ function NavList({
       })}
       {groups.length > 0 ? (
         <div className="mt-5">
-          <p className="px-3 text-[11px] font-medium tracking-wide text-faint">Sections</p>
+          <p className="px-3 text-[11px] font-medium tracking-wide text-zinc-500">Sections</p>
           <div className="mt-1 flex flex-col">
             {groups.map((group) => {
               const id = `group-${group.id}`;
@@ -135,8 +135,8 @@ function NavList({
                   onClick={(event) => jump(event, id)}
                   className={
                     current
-                      ? "flex h-9 items-center gap-2.5 rounded-md bg-paper px-3 text-sm font-medium text-ink"
-                      : "flex h-9 items-center gap-2.5 rounded-md px-3 text-sm text-muted transition duration-150 ease-smooth-out hover:bg-paper hover:text-ink"
+                      ? "flex h-9 items-center gap-2.5 rounded-lg bg-[#1d2028] px-3 text-sm font-medium text-white"
+                      : "flex h-9 items-center gap-2.5 rounded-lg px-3 text-sm text-zinc-400 transition duration-150 ease-smooth-out hover:bg-white/8 hover:text-white"
                   }
                 >
                   <span className={`size-1.5 shrink-0 rounded-full ${toneFor(group.tone).dot}`} aria-hidden="true" />
@@ -151,23 +151,14 @@ function NavList({
   );
 }
 
-function BrandLockup({ city, variant }: { city: string; variant: "rail" | "bar" }) {
-  if (variant === "bar") {
-    return (
-      <div className="flex min-w-0 items-center gap-2.5">
-        <LeeLogo variant="mark" className="h-9 w-auto shrink-0 rounded-sm" />
-        <div className="min-w-0">
-          <p className="truncate text-base font-semibold tracking-tight text-ink">Lee Hub</p>
-          <p className="truncate text-xs text-muted">{city || "Lee & Associates"}</p>
-        </div>
-      </div>
-    );
-  }
+function BrandLockup({ city }: { city: string }) {
   return (
-    <div>
-      <LeeLogo className="w-full" />
-      <p className="mt-5 text-2xl font-semibold tracking-tight text-ink">Lee Hub</p>
-      <p className="mt-1 truncate text-sm text-muted">{city || "Lee & Associates"}</p>
+    <div className="flex min-w-0 items-center gap-3 px-1">
+      <LeeLogo variant="mark" className="h-7 w-10 shrink-0 object-cover object-top" />
+      <div className="min-w-0">
+        <p className="truncate text-lg font-semibold tracking-tight text-white">Lee Hub</p>
+        <p className="truncate text-xs text-zinc-400">{city || "Lee & Associates"}</p>
+      </div>
     </div>
   );
 }
@@ -218,22 +209,22 @@ export function Shell({
 
   return (
     <div className="min-h-screen bg-paper text-ink md:flex">
-      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col border-r border-line bg-surface px-4 py-6 text-ink md:flex">
-        <BrandLockup city={city} variant="rail" />
+      <aside className="sticky top-0 hidden h-screen w-64 shrink-0 flex-col bg-[#12141a] px-4 py-6 text-zinc-100 md:flex">
+        <BrandLockup city={city} />
         <div className="mt-8 min-h-0 flex-1 overflow-y-auto">
           <NavList section={section} isAdmin={isAdmin} canDeals={canDeals} canBoard={canBoard} canClock={canClock} groups={groups} activeGroup={activeGroup} />
         </div>
-        <div className="mt-4 border-t border-line pt-4 [&_span]:max-w-36 [&_span]:truncate">
+        <div className="mt-4 border-t border-white/10 pt-4 text-zinc-100 [&_span]:max-w-36 [&_span]:truncate [&_span.rounded-full]:bg-crimson [&_span.rounded-full]:text-white">
           <UserButton />
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="flex h-14 items-center justify-between gap-3 border-b border-line bg-surface px-4 text-ink md:hidden">
-          <BrandLockup city={city} variant="bar" />
+        <header className="flex h-14 items-center justify-between gap-3 bg-[#12141a] px-4 text-white md:hidden">
+          <BrandLockup city={city} />
           <button
             type="button"
-            className="grid size-11 place-items-center rounded-md text-ink hover:bg-paper"
+            className="grid size-11 place-items-center rounded-lg text-white hover:bg-white/10"
             aria-label={open ? "Close menu" : "Open menu"}
             onClick={() => setOpen((value) => !value)}
           >
@@ -241,9 +232,9 @@ export function Shell({
           </button>
         </header>
         {open ? (
-          <div className="border-b border-line bg-surface px-4 py-4 text-ink md:hidden">
+          <div className="bg-[#12141a] px-4 py-4 text-zinc-100 md:hidden">
             <NavList section={section} isAdmin={isAdmin} canDeals={canDeals} canBoard={canBoard} canClock={canClock} groups={groups} activeGroup={activeGroup} onNavigate={() => setOpen(false)} />
-            <div className="mt-4 border-t border-line pt-4 [&_span]:truncate">
+            <div className="mt-4 border-t border-white/10 pt-4 [&_span]:truncate [&_span.rounded-full]:bg-crimson [&_span.rounded-full]:text-white">
               <UserButton />
             </div>
           </div>

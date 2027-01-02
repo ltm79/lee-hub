@@ -42,14 +42,13 @@ function Tile({
 }) {
   const color = toneFor(tone);
   return (
-    <article className="group relative overflow-hidden rounded-[6px] border border-line bg-surface transition duration-200 ease-smooth-out hover:border-teal">
-      <span className={`absolute inset-y-0 left-0 w-1 ${color.bar}`} aria-hidden="true" />
+    <article className="group relative rounded-2xl bg-surface shadow-card transition duration-200 ease-smooth-out hover:shadow-lift">
       <a
         href={link.url}
         {...(link.url.startsWith("/") ? {} : { target: "_blank", rel: "noreferrer noopener" })}
-        className="flex items-center gap-3 rounded-[6px] py-2.5 pr-11 pl-4"
+        className="flex items-center gap-3 rounded-2xl py-2.5 pr-11 pl-3"
       >
-        <span className={`grid size-8 shrink-0 place-items-center rounded-[6px] ${color.wash} ${color.ink}`}>
+        <span className={`grid size-9 shrink-0 place-items-center rounded-xl ${color.wash} ${color.ink}`}>
           <ServiceIcon name={link.icon} className="size-4" />
         </span>
         <span className="min-w-0 flex-1">
@@ -152,11 +151,10 @@ export function Directory({
         const showBoard = canSeeBoard && isDeals(category);
         if (items.length === 0 && !showFiles && !showBoard) return null;
         const tone = tones.get(category.id) ?? 0;
-        const color = toneFor(tone);
         return (
           <section key={category.id} id={`group-${category.id}`} className="mt-10 scroll-mt-8">
             <h2 className="flex items-center gap-3 text-lg font-semibold">
-              <span className={`h-px w-6 ${color.bar}`} />
+              <span className="h-0.5 w-6 rounded-full bg-crimson" />
               {category.name}
             </h2>
             {items.length > 0 ? (
@@ -181,7 +179,7 @@ export function Directory({
       {canSeeBoard && !hasDeals ? (
         <section id="group-deal-board" className="mt-10 scroll-mt-8">
           <h2 className="flex items-center gap-3 text-lg font-semibold">
-            <span className="h-px w-6 bg-deep" />
+            <span className="h-0.5 w-6 rounded-full bg-crimson" />
             Deal tools
           </h2>
           <DealLeaderboard isAdmin={canEdit} viewerName={snap.member.name} />
@@ -191,7 +189,7 @@ export function Directory({
       {!market ? (
         <section id="group-market" className="mt-10 scroll-mt-8">
           <h2 className="flex items-center gap-3 text-lg font-semibold">
-            <span className="h-px w-6 bg-teal" />
+            <span className="h-0.5 w-6 rounded-full bg-crimson" />
             Market research
           </h2>
           <MarketLibrary canEdit={canEdit} />

@@ -15,7 +15,7 @@ export const Route = createRootRoute({
         name: "description",
         content: "Lee Hub for Lee & Associates — shared services and staff logins.",
       },
-      { name: "theme-color", content: "#f5f5f7" },
+      { name: "theme-color", content: "#12141a" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
